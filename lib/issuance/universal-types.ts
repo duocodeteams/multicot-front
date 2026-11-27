@@ -15,7 +15,13 @@ export type UniversalQuoteSnapshot = {
   destination_id: number
   trip_type: UniversalTripType
   days_range?: number | null
+  /** Nombre comercial (`Producto`). Puede incluir promo. */
   plan_name: string
+  /**
+   * Nombre de lista Siebel (`NombreProducto`). El alta usa este campo.
+   * Si falta, hay que cotizar de nuevo: una venta ya abierta no toma el nombre nuevo.
+   */
+  product_name: string
   product_id?: string | null
   amount_usd: string
   amount_local?: string | null

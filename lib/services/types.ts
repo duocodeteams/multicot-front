@@ -53,6 +53,8 @@ export interface QuotePlan {
   id: string
   plan_id: string
   plan_name: string
+  /** Universal: NombreProducto de Siebel. Distinto de plan_name (Producto comercial). */
+  product_name?: string | null
   coverage_amount: number | string // Puede venir como string desde el backend
   benefits: QuoteBenefit[]
   net_rate: number | string // Puede venir como string desde el backend

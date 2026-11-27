@@ -26,6 +26,11 @@ export type SelectedPlan = {
   finalRateUsd?: number
   /** Universal: `final_rate` local de la cotización, con markup. */
   finalRateLocal?: number
+  /**
+   * Universal: `plans[].product_name` (NombreProducto de Siebel).
+   * Va en `quote.product_name` al abrir la venta. No usar el nombre comercial.
+   */
+  productName?: string
   exchange_rate?: number
   badge: string | null
   coverage: string[]

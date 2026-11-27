@@ -110,6 +110,17 @@ export function buildUniversalQuoteSnapshot(
   }
 
   const product_id = resolveUniversalProductId(plan)
+  const plan_name = String(plan.name ?? "").trim()
+  if (!plan_name) {
+    throw new Error("Falta el nombre comercial del plan de Universal. Volvé a cotizar.")
+  }
+  // Nombre de lista Siebel. No usar plan_name (puede traer promo) ni el catálogo local.
+  const product_name = String(plan.productName ?? "").trim()
+  if (!product_name) {
+    throw new Error(
+      "Esta cotización de Universal no trae product_name. Cotizá de nuevo antes de emitir."
+    )
+  }
 
   return {
     departure_date: quotationData.desde,
@@ -119,7 +130,8 @@ export function buildUniversalQuoteSnapshot(
     destination_id,
     trip_type,
     days_range,
-    plan_name: plan.name,
+    plan_name,
+    product_name,
     product_id: product_id || null,
     amount_usd,
     amount_local,

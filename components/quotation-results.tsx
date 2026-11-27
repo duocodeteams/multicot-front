@@ -61,6 +61,11 @@ export type Plan = {
   finalRateUsd?: number
   /** Universal: `final_rate` local crudo, con markup. */
   finalRateLocal?: number
+  /**
+   * Universal: `plans[].product_name` (NombreProducto de Siebel).
+   * Distinto de `name`/`plan_name` (Producto comercial, puede traer promo).
+   */
+  productName?: string
   badge: string | null
   coverage: string[]
   maxCoverage: string
@@ -258,12 +263,18 @@ function generatePlansFromBackend(backendResponse: any, days: number): Plan[] | 
         coverage.push("Asistencia telefónica 24/7")
       }
 
+      const productName =
+        typeof planData.product_name === "string" && planData.product_name.trim()
+          ? planData.product_name.trim()
+          : undefined
+
       return {
         // Omint: `id` = quotationId|productId (POST /v1/sales quote_id).
         // Inter Assist / New Travel: quote_id = `plan_id` (también en planId).
         id: planData.id ?? planData.plan_id,
         planId: planData.plan_id,
         name: planData.plan_name ?? planData.plan ?? "Plan",
+        productName,
         price,
         priceUsd,
         priceArs,
