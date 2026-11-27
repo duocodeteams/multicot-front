@@ -6,7 +6,6 @@
 
 import { buildGenericIssuanceSchema } from "../issuance/mocks/generic"
 import { MOCK_ISSUANCES, type IssuanceListItem } from "../issuance/mocks/issuances"
-import { buildTerrawindSchema } from "../issuance/mocks/terrawind"
 import { normalizeCompanyCode } from "../issuance/schema-utils"
 import type {
   CreateIssuancePayload,
@@ -42,9 +41,6 @@ export async function getIssuanceSchema(
 
   if (USE_MOCK) {
     await delay(280)
-    if (code.includes("terra")) {
-      return buildTerrawindSchema(params.planId)
-    }
     return buildGenericIssuanceSchema(
       code || "unknown",
       params.companyName || params.companyCode || "Compañía",

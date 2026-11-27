@@ -23,24 +23,48 @@ import { IssuancesView } from "@/components/issuances-view"
 import { MySalesView, type ResumeSaleRequest } from "@/components/my-sales-view"
 import { OmintEmissionFlow } from "@/components/issuance/omint-emission-flow"
 import { InterAssistEmissionFlow } from "@/components/issuance/inter-assist-emission-flow"
+import { NewTravelEmissionFlow } from "@/components/issuance/new-travel-emission-flow"
+import { TerrawindEmissionFlow } from "@/components/issuance/terrawind-emission-flow"
+import { UniversalEmissionFlow } from "@/components/issuance/universal-emission-flow"
 import type { Plan } from "@/components/quotation-results"
 import { createQuote, getSale } from "@/lib/services"
 import { mapQuotationDataToApi } from "@/lib/services/quotes.mapper"
-import { getOmintSaleContext, isOmintCompany, readOmintReturnParams } from "@/lib/issuance/omint-session"
 import {
-  buildInterAssistQuoteSnapshot,
+  clearOmintSaleContext,
+  getOmintSaleContext,
+  isOmintCompany,
+  readOmintReturnParams,
+} from "@/lib/issuance/omint-session"
+import {
+  clearInterAssistSaleContext,
   getInterAssistSaleContext,
   isInterAssistCompany,
   readSaleReturnParams,
   resolveInterAssistQuoteId,
 } from "@/lib/issuance/inter-assist-session"
 import {
-  getMostRecentOpenSale,
+  clearNewTravelSaleContext,
+  getNewTravelSaleContext,
+  isNewTravelCompany,
+  resolveNewTravelQuoteId,
+} from "@/lib/issuance/new-travel-session"
+import {
+  clearTerrawindSaleContext,
+  getTerrawindSaleContext,
+  isTerrawindCompany,
+  resolveTerrawindQuoteId,
+} from "@/lib/issuance/terrawind-session"
+import {
+  clearUniversalSaleContext,
+  getUniversalSaleContext,
+  isUniversalCompany,
+  resolveUniversalQuoteId,
+} from "@/lib/issuance/universal-session"
+import {
+  clearCurrentUserOpenSales,
   getOpenSaleBySaleId,
-  getOpenSaleByStorageKey,
-  interAssistStorageKey,
 } from "@/lib/issuance/sale-persistence"
-import type { SalePaymentReturnStatus } from "@/lib/issuance/sales-types"
+import type { SaleCompanySlug, SalePaymentReturnStatus } from "@/lib/issuance/sales-types"
 import { toast } from "sonner"
 
 type ViewState =
@@ -60,11 +84,20 @@ type ViewState =
   | "admin-plans"
   | "admin-promotions"
 
-type ResumeCompany = "omint" | "inter_assist" | null
+type ResumeCompany = SaleCompanySlug | null
 
 function quoteIdForPlan(plan: SelectedPlan, company: ResumeCompany): string {
   if (company === "inter_assist" || isInterAssistCompany(plan.empresaCotizacion)) {
     return resolveInterAssistQuoteId(plan)
+  }
+  if (company === "new_travel" || isNewTravelCompany(plan.empresaCotizacion)) {
+    return resolveNewTravelQuoteId(plan)
+  }
+  if (company === "terrawind" || isTerrawindCompany(plan.empresaCotizacion)) {
+    return resolveTerrawindQuoteId(plan)
+  }
+  if (company === "universal" || isUniversalCompany(plan.empresaCotizacion)) {
+    return resolveUniversalQuoteId(plan)
   }
   return String(plan.id)
 }
@@ -80,26 +113,56 @@ export function DashboardView() {
   const [paymentReturn, setPaymentReturn] = useState<SalePaymentReturnStatus | null>(null)
   const [resumeCompany, setResumeCompany] = useState<ResumeCompany>(null)
 
-  // Retomar: query ?sale_id=… o venta abierta en localStorage
+  /**
+   * Volver al inicio = abandonar emisión en curso.
+   * No recuperar ventas abiertas del localStorage; Mis ventas / return URL sí retoman.
+   */
+  const abandonEmissionResume = () => {
+    clearCurrentUserOpenSales()
+    clearOmintSaleContext()
+    clearInterAssistSaleContext()
+    clearNewTravelSaleContext()
+    clearTerrawindSaleContext()
+    clearUniversalSaleContext()
+    setResumeSaleId(null)
+    setPaymentReturn(null)
+    setResumeCompany(null)
+    setSelectedPlan(null)
+  }
+
+  // Al montar el dashboard sin return URL: limpiar basura de emisiones viejas en el browser.
+  useEffect(() => {
+    const fromOmintHelper = readOmintReturnParams()
+    const fromShared = readSaleReturnParams()
+    const saleIdFromUrl = fromOmintHelper.saleId || fromShared.saleId
+    if (saleIdFromUrl) return
+    clearCurrentUserOpenSales()
+    clearOmintSaleContext()
+    clearInterAssistSaleContext()
+    clearNewTravelSaleContext()
+    clearTerrawindSaleContext()
+    clearUniversalSaleContext()
+  }, [])
+
+  // Solo retomar por return URL (?sale_id=&payment=), no por localStorage al entrar al dashboard.
   useEffect(() => {
     const fromOmintHelper = readOmintReturnParams()
     const fromShared = readSaleReturnParams()
     const saleIdFromUrl = fromOmintHelper.saleId || fromShared.saleId
     const payment = fromOmintHelper.payment || fromShared.payment
+    if (!saleIdFromUrl) return
+
+    setResumeSaleId(saleIdFromUrl)
+    setPaymentReturn(payment)
 
     const omintCtx = getOmintSaleContext()
     const interCtx = getInterAssistSaleContext()
-    const stored = saleIdFromUrl
-      ? null
-      : getMostRecentOpenSale()
+    const newTravelCtx = getNewTravelSaleContext()
+    const terrawindCtx = getTerrawindSaleContext()
+    const universalCtx = getUniversalSaleContext()
+    const stored = getOpenSaleBySaleId(saleIdFromUrl)
 
-    const saleId = saleIdFromUrl || stored?.saleId || null
-    if (!saleId) return
-
-    setResumeSaleId(saleId)
-    setPaymentReturn(payment)
-
-    if (omintCtx?.saleId === saleId && omintCtx.plan && omintCtx.quotationData) {
+    if (omintCtx?.saleId === saleIdFromUrl && omintCtx.plan && omintCtx.quotationData) {
       setSelectedPlan(omintCtx.plan)
       setQuotationData(omintCtx.quotationData)
       setResumeCompany("omint")
@@ -107,7 +170,7 @@ export function DashboardView() {
       return
     }
 
-    if (interCtx?.saleId === saleId && interCtx.plan && interCtx.quotationData) {
+    if (interCtx?.saleId === saleIdFromUrl && interCtx.plan && interCtx.quotationData) {
       setSelectedPlan(interCtx.plan)
       setQuotationData(interCtx.quotationData)
       setResumeCompany("inter_assist")
@@ -115,7 +178,31 @@ export function DashboardView() {
       return
     }
 
-    if (stored?.saleId === saleId && stored.plan && stored.quotationData) {
+    if (newTravelCtx?.saleId === saleIdFromUrl && newTravelCtx.plan && newTravelCtx.quotationData) {
+      setSelectedPlan(newTravelCtx.plan)
+      setQuotationData(newTravelCtx.quotationData)
+      setResumeCompany("new_travel")
+      setView("emission")
+      return
+    }
+
+    if (terrawindCtx?.saleId === saleIdFromUrl && terrawindCtx.plan && terrawindCtx.quotationData) {
+      setSelectedPlan(terrawindCtx.plan)
+      setQuotationData(terrawindCtx.quotationData)
+      setResumeCompany("terrawind")
+      setView("emission")
+      return
+    }
+
+    if (universalCtx?.saleId === saleIdFromUrl && universalCtx.plan && universalCtx.quotationData) {
+      setSelectedPlan(universalCtx.plan)
+      setQuotationData(universalCtx.quotationData)
+      setResumeCompany("universal")
+      setView("emission")
+      return
+    }
+
+    if (stored?.saleId === saleIdFromUrl && stored.plan && stored.quotationData) {
       setSelectedPlan(stored.plan)
       setQuotationData(stored.quotationData)
       setResumeCompany(stored.company)
@@ -123,11 +210,16 @@ export function DashboardView() {
       return
     }
 
-    getSale(saleId)
+    getSale(saleIdFromUrl)
       .then((sale) => {
         const company = String(sale.company || "").toLowerCase()
-        if (company.includes("inter")) setResumeCompany("inter_assist")
-        else if (company.includes("omint")) setResumeCompany("omint")
+        if (company.includes("universal")) setResumeCompany("universal")
+        else if (company.includes("inter")) setResumeCompany("inter_assist")
+        else if (company.includes("new_travel") || company.includes("newtravel")) {
+          setResumeCompany("new_travel")
+        } else if (company.includes("terrawind") || company.includes("terra")) {
+          setResumeCompany("terrawind")
+        } else if (company.includes("omint")) setResumeCompany("omint")
         else setResumeCompany(null)
         setView("emission")
       })
@@ -137,6 +229,8 @@ export function DashboardView() {
   }, [])
 
   const handleSubmit = async (data: QuotationData) => {
+    // Nueva cotización: no arrastrar una emisión anterior del mismo plan/viaje.
+    abandonEmissionResume()
     setQuotationData(data)
     setView("loading")
     setIsLoading(true)
@@ -161,6 +255,7 @@ export function DashboardView() {
   }
 
   const handleBack = () => {
+    abandonEmissionResume()
     setView("form")
   }
 
@@ -169,40 +264,34 @@ export function DashboardView() {
       ? "omint"
       : isInterAssistCompany(plan.empresaCotizacion)
         ? "inter_assist"
-        : null
+        : isNewTravelCompany(plan.empresaCotizacion)
+          ? "new_travel"
+      : isTerrawindCompany(plan.empresaCotizacion)
+        ? "terrawind"
+        : isUniversalCompany(plan.empresaCotizacion)
+          ? "universal"
+          : null
 
-    let existingSaleId: string | null = null
-    if (company === "inter_assist" && quotationData) {
-      const qid = resolveInterAssistQuoteId(plan)
-      const quote = buildInterAssistQuoteSnapshot(plan, quotationData)
-      existingSaleId =
-        getOpenSaleByStorageKey("inter_assist", interAssistStorageKey(qid, quote))?.saleId ??
-        null
-    } else if (company === "omint") {
-      existingSaleId =
-        getOpenSaleByStorageKey("omint", String(plan.id))?.saleId ?? null
+    if (company === "inter_assist") {
+      console.log("[Inter Assist] plan seleccionado", {
+        id: plan.id,
+        planId: plan.planId,
+        name: plan.name,
+        promocionId: plan.promocionId,
+        discountPct: plan.discountPct,
+        promotionName: plan.promotionName,
+        priceUsd: plan.priceUsd,
+        priceArs: plan.priceArs,
+      })
     }
 
+    // Desde resultados siempre se abre/crea venta nueva vía openOrResumeSale.
+    // No forzar sale_id viejo (evita reabrir un voucher emitido del mismo plan).
     setSelectedPlan(plan)
     setResumeCompany(company)
     setPaymentReturn(null)
-    setResumeSaleId(existingSaleId)
+    setResumeSaleId(null)
     setView("emission")
-
-    // Si ya hay venta emitida, el flujo abre detalle/éxito (no reinicia el wizard)
-    if (existingSaleId) {
-      void getSale(existingSaleId)
-        .then((sale) => {
-          if (String(sale.emission_status) === "issued") {
-            toast.message("Venta ya emitida", {
-              description: "Se abre el detalle del voucher.",
-            })
-          }
-        })
-        .catch(() => {
-          // El flujo de emisión intentará abrir/crear de nuevo
-        })
-    }
   }
 
   const handleContinueSale = (req: ResumeSaleRequest) => {
@@ -221,7 +310,7 @@ export function DashboardView() {
   }
 
   const handleBackToResults = () => {
-    // No borramos localStorage: la venta sigue abierta en el back.
+    // Vuelve a resultados: la venta incompleta puede seguir en storage para retomar checkout.
     setResumeSaleId(null)
     setPaymentReturn(null)
     setView("results")
@@ -236,7 +325,10 @@ export function DashboardView() {
     setView("results")
   }
 
-  const handleNavigateToForm = () => setView("form")
+  const handleNavigateToForm = () => {
+    abandonEmissionResume()
+    setView("form")
+  }
   const handleNavigateToPromotions = () => setView("promotions")
   const handleNavigateToMySales = () => setView("my-sales")
   const handleNavigateToIssuances = () => setView("issuances")
@@ -309,7 +401,13 @@ export function DashboardView() {
                     ? "omint"
                     : isInterAssistCompany(selectedPlan!.empresaCotizacion)
                       ? "inter_assist"
-                      : null)
+                      : isNewTravelCompany(selectedPlan!.empresaCotizacion)
+                        ? "new_travel"
+                        : isTerrawindCompany(selectedPlan!.empresaCotizacion)
+                          ? "terrawind"
+                          : isUniversalCompany(selectedPlan!.empresaCotizacion)
+                            ? "universal"
+                            : null)
               )}
               initialSaleId={resumeSaleId}
               paymentReturn={paymentReturn}
@@ -330,7 +428,56 @@ export function DashboardView() {
               />
             </div>
           )}
-          {showResumeOnlyEmission && resumeCompany !== "inter_assist" && (
+          {showResumeOnlyEmission && resumeCompany === "new_travel" && (
+            <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">
+                  Retomar emisión New Travel
+                </h2>
+                <p className="text-xs text-muted-foreground">Venta {resumeSaleId}</p>
+              </div>
+              <NewTravelEmissionFlow
+                initialSaleId={resumeSaleId}
+                paymentReturn={paymentReturn}
+                onBack={handleBack}
+              />
+            </div>
+          )}
+          {showResumeOnlyEmission && resumeCompany === "universal" && (
+            <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">
+                  Retomar emisión Universal
+                </h2>
+                <p className="text-xs text-muted-foreground">Venta {resumeSaleId}</p>
+              </div>
+              <UniversalEmissionFlow
+                initialSaleId={resumeSaleId}
+                paymentReturn={paymentReturn}
+                onBack={handleBack}
+              />
+            </div>
+          )}
+          {showResumeOnlyEmission && resumeCompany === "terrawind" && (
+            <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">
+                  Retomar emisión Terrawind
+                </h2>
+                <p className="text-xs text-muted-foreground">Venta {resumeSaleId}</p>
+              </div>
+              <TerrawindEmissionFlow
+                initialSaleId={resumeSaleId}
+                paymentReturn={paymentReturn}
+                onBack={handleBack}
+              />
+            </div>
+          )}
+          {showResumeOnlyEmission &&
+            resumeCompany !== "inter_assist" &&
+            resumeCompany !== "new_travel" &&
+            resumeCompany !== "terrawind" &&
+            resumeCompany !== "universal" && (
             <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
               <div>
                 <h2 className="text-lg font-semibold text-foreground">Retomar emisión Omint</h2>
@@ -345,7 +492,7 @@ export function DashboardView() {
           )}
           {view === "promotions" && <PromotionsView />}
           {view === "my-sales" && <MySalesView onContinueSale={handleContinueSale} />}
-          {view === "issuances" && <IssuancesView />}
+          {view === "issuances" && <IssuancesView onContinueSale={handleContinueSale} />}
           {view === "settings" && <SettingsView />}
           {view === "admin-users-agencies" && <AdminUsersAgencies />}
           {view === "admin-create-agency" && <AdminCreateAgency />}

@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Loader2,
   CreditCard,
@@ -46,6 +47,7 @@ import {
   postSalePassengers,
 } from "@/lib/services"
 import { persistOpenSale } from "@/lib/issuance/sale-persistence"
+import { copyCheckoutUrl } from "@/lib/issuance/copy-checkout-url"
 import { useSaleLocationCatalog } from "@/hooks/use-sale-location-catalog"
 import { SaleLocationSelects } from "@/components/issuance/sale-location-selects"
 
@@ -256,7 +258,10 @@ export function OmintEmissionFlow({
           origen: "",
         } satisfies QuotationData)
 
-      if (resolvedQuoteId) {
+      const terminal =
+        String(next.emission_status) === "issued" ||
+        String(next.emission_status) === "cancelled"
+      if (resolvedQuoteId && !terminal) {
         persistOpenSale({
           company: "omint",
           quoteId: resolvedQuoteId,
@@ -264,13 +269,13 @@ export function OmintEmissionFlow({
           plan: resolvedPlan,
           quotationData: resolvedQuotation,
         })
+        saveOmintSaleContext({
+          saleId: String(next.id),
+          quoteId: resolvedQuoteId,
+          plan: resolvedPlan,
+          quotationData: resolvedQuotation,
+        })
       }
-      saveOmintSaleContext({
-        saleId: String(next.id),
-        quoteId: resolvedQuoteId,
-        plan: resolvedPlan,
-        quotationData: resolvedQuotation,
-      })
     },
     [onSaleAmountChange, plan, quotationData, quoteId]
   )
@@ -337,6 +342,7 @@ export function OmintEmissionFlow({
           company: "omint",
           quoteId: quoteId || "",
           preferredSaleId: initialSaleId,
+          forceNew: !initialSaleId,
           createPayload: { company: "omint", quote_id: quoteId || "" },
           plan: plan || undefined,
           quotationData: quotationData || undefined,
@@ -548,7 +554,9 @@ export function OmintEmissionFlow({
         emergency_contact:
           passengersResult.emergency_contact || refreshed.emergency_contact,
       })
-      setPaymentMethods(passengersResult.payment_methods || refreshed.payment_methods || [])
+      setPaymentMethods(
+        passengersResult.payment_methods || refreshed.payment_methods || []
+      )
       setStep("payment")
       toast.success("Pasajeros guardados")
     } catch (err) {
@@ -558,6 +566,31 @@ export function OmintEmissionFlow({
     } finally {
       setSubmittingPassengers(false)
     }
+  }
+
+  const openCheckoutInNewWindow = (url: string) => {
+    const win = window.open(url, "_blank", "noopener,noreferrer")
+    if (!win) {
+      toast.error("No se pudo abrir el checkout", {
+        description: "Permití ventanas emergentes para este sitio e intentá de nuevo.",
+      })
+      return false
+    }
+    toast.message("Checkout abierto", {
+      description: "Cuando termines de pagar, volvé acá y confirmá el pago.",
+    })
+    return true
+  }
+
+  const handleCopyCheckout = async () => {
+    const url = sale?.checkout_url
+    if (!url) {
+      toast.error("Todavía no hay link de pago para copiar")
+      return
+    }
+    const ok = await copyCheckoutUrl(url)
+    if (ok) toast.success("Link de pago copiado")
+    else toast.error("No se pudo copiar el link")
   }
 
   const handleStartPayment = async () => {
@@ -575,7 +608,7 @@ export function OmintEmissionFlow({
     try {
       // Si ya hay checkout pendiente, reutilizar
       if (sale.checkout_url && sale.payment_status === "pending") {
-        window.location.href = sale.checkout_url
+        openCheckoutInNewWindow(sale.checkout_url)
         return
       }
 
@@ -591,7 +624,7 @@ export function OmintEmissionFlow({
       const result = await createSalePayment(sale.id, body)
       const refreshed = await getSale(sale.id)
       applySale(refreshed)
-      window.location.href = result.checkout_url
+      openCheckoutInNewWindow(result.checkout_url)
     } catch (err) {
       toast.error("No se pudo abrir el pago", {
         description: getApiErrorMessage(err),
@@ -708,7 +741,8 @@ export function OmintEmissionFlow({
               Medio de pago
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              El cobro lo procesa Omint en su checkout.
+              El checkout de Omint se abre en otra pestaña. Cuando termines, usá “Ya pagué —
+              confirmar”.
             </p>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -736,7 +770,7 @@ export function OmintEmissionFlow({
                 <SelectContent>
                   {paymentMethods.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
-                      {m.code}
+                      {m.name || m.code}
                       {m.requires_financing ? " (con financiación)" : ""}
                     </SelectItem>
                   ))}
@@ -782,8 +816,19 @@ export function OmintEmissionFlow({
                 ) : (
                   <ExternalLink className="h-4 w-4" />
                 )}
-                Ir a pagar
+                {submittingPayment ? "Generando link…" : "Ir a pagar"}
               </Button>
+              {sale?.checkout_url && (
+                <Button
+                  variant="outline"
+                  onClick={() => void handleCopyCheckout()}
+                  disabled={submittingPayment}
+                  className="gap-2"
+                >
+                  <Copy className="h-4 w-4" />
+                  Copiar link
+                </Button>
+              )}
               {sale?.payment_status === "pending" && (
                 <Button variant="secondary" onClick={handleRetryConfirm} disabled={submittingPayment}>
                   Ya pagué — confirmar

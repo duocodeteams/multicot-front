@@ -31,13 +31,9 @@ export type CreateInterAssistSaleRequest = {
   quote: InterAssistQuoteSnapshot
 }
 
-export type SimulatePaymentResult = "pending" | "approved" | "rejected"
-
-export type SimulatePaymentRequest = {
-  result: SimulatePaymentResult
-}
-
 export type InterAssistSale = Sale
+
+export type InterAssistVoucherLang = "es" | "en" | "pt"
 
 export const INTER_ASSIST_SALE_SESSION_KEY = "inter_assist_active_sale"
 export const INTER_ASSIST_SALE_CONTEXT_KEY = "inter_assist_sale_context"

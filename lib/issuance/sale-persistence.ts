@@ -205,6 +205,11 @@ export function listOpenSaleIds(userId?: string | number | null): string[] {
     .filter((id) => id && id !== "undefined" && id !== "null")
 }
 
+/** Borra ventas abiertas del usuario autenticado (al volver al dashboard / cotizar de nuevo). */
+export function clearCurrentUserOpenSales() {
+  writeStore({})
+}
+
 /** Borra ventas abiertas de todos los usuarios y la clave legacy. */
 export function clearAllOpenSales() {
   if (typeof window === "undefined") return

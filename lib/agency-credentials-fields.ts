@@ -33,7 +33,16 @@ export const AGENCY_CREDENTIAL_FIELDS_BY_SLUG: Record<string, AgencyCredentialFi
       help: "Podés dejarlo vacío. La cotización no lo usa; se guarda para la emisión. Si lo borrás y guardás, se elimina el secreto anterior.",
     },
   ],
-  // inter_assist / otras: completar cuando el back defina el schema
+  universal: [
+    {
+      key: "organizacion_emisora",
+      label: "Organización emisora",
+      type: "text",
+      required: true,
+      placeholder: "1-CVOEAYQ",
+      help: "RowId de Siebel de la agencia. Lo usa el vendedor para cotizar y emitir. Si no se carga, se usa la organización del servidor. Usuario y convenio no se cargan acá.",
+    },
+  ],
 }
 
 function humanizeKey(key: string): string {

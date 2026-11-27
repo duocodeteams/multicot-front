@@ -141,26 +141,30 @@ export function AppSidebar({
                   <span>Promociones</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={currentView === "my-sales"}
-                  tooltip="Mis ventas"
-                  onClick={onNavigateToMySales}
-                >
-                  <ShoppingBag className="h-4 w-4" />
-                  <span>Mis ventas</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={currentView === "issuances"}
-                  tooltip="Emisiones"
-                  onClick={onNavigateToIssuances}
-                >
-                  <FileCheck2 className="h-4 w-4" />
-                  <span>Emisiones</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {!isAdmin && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={currentView === "my-sales"}
+                    tooltip="Mis ventas"
+                    onClick={onNavigateToMySales}
+                  >
+                    <ShoppingBag className="h-4 w-4" />
+                    <span>Mis ventas</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              {isAdmin && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={currentView === "issuances"}
+                    tooltip="Todas las ventas"
+                    onClick={onNavigateToIssuances}
+                  >
+                    <FileCheck2 className="h-4 w-4" />
+                    <span>Todas las ventas</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

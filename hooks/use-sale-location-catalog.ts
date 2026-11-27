@@ -12,7 +12,14 @@ function getApiErrorMessage(err: unknown): string {
 
 /**
  * Catálogo país/provincia para el formulario de pasajeros.
- * Cambia solo el prefijo de API según company (omint | inter_assist).
+ * Cambia el prefijo de API según company (omint | inter_assist | new_travel | terrawind).
+ *
+ * Terrawind no tiene provincias. El titular igual manda province_id: países de
+ * residencia y provincias salen del catálogo que ya usa New Travel (Georef en AR).
+ * Los destinos SETW siguen en GET /v1/sales/terrawind/countries.
+ *
+ * Universal no publica catálogo. La dirección queda en nuestra venta: países y
+ * provincias salen del catálogo de Inter Assist (cca2 + Georef en AR).
  */
 export function useSaleLocationCatalog(
   company: SaleCompanySlug,
@@ -22,13 +29,19 @@ export function useSaleLocationCatalog(
   const [provinces, setProvinces] = useState<SaleCatalogItem[]>([])
   const [loadingCountries, setLoadingCountries] = useState(true)
   const [loadingProvinces, setLoadingProvinces] = useState(false)
+  const residenceCompany: SaleCompanySlug =
+    company === "terrawind"
+      ? "new_travel"
+      : company === "universal"
+        ? "inter_assist"
+        : company
 
   useEffect(() => {
     let cancelled = false
     async function loadCountries() {
       setLoadingCountries(true)
       try {
-        const items = await getSaleCountries(company)
+        const items = await getSaleCountries(residenceCompany)
         if (!cancelled) setCountries(items)
       } catch (err) {
         if (!cancelled) {
@@ -45,7 +58,7 @@ export function useSaleLocationCatalog(
     return () => {
       cancelled = true
     }
-  }, [company])
+  }, [residenceCompany])
 
   useEffect(() => {
     if (!countryId) {
@@ -57,7 +70,7 @@ export function useSaleLocationCatalog(
     async function loadProvinces() {
       setLoadingProvinces(true)
       try {
-        const items = await getSaleProvinces(countryId, company)
+        const items = await getSaleProvinces(countryId, residenceCompany)
         if (!cancelled) setProvinces(items)
       } catch (err) {
         if (!cancelled) {
@@ -74,10 +87,16 @@ export function useSaleLocationCatalog(
     return () => {
       cancelled = true
     }
-  }, [company, countryId])
+  }, [residenceCompany, countryId])
 
+  // Omint siempre exige provincia. Terrawind también: el titular manda province_id
+  // (catálogo AR de New Travel). IA/New Travel solo si AR o el catálogo trae items.
   const provinceRequired =
-    company === "omint" || countryId === "AR" || provinces.length > 0
+    company === "omint" ||
+    company === "terrawind" ||
+    company === "universal" ||
+    countryId === "AR" ||
+    provinces.length > 0
 
   return {
     countries,

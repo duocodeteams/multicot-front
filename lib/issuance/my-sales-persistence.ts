@@ -1,6 +1,6 @@
 /**
- * Lista provisional de saleId del usuario autenticado (localStorage).
- * Fuente temporal hasta que exista GET /v1/sales (listado del back).
+ * IDs de ventas abiertas en este navegador, para retomar una emisión en curso.
+ * El listado de ventas sale de GET /v1/sales, no de este store.
  */
 
 const STORE_KEY = "multicot_my_sale_ids_v1"
@@ -97,10 +97,7 @@ export function forgetMySaleId(
   writeStore(store)
 }
 
-/**
- * IDs conocidos del usuario (lista propia + ventas abiertas de ese usuario).
- * Cuando exista GET /v1/sales, este helper deja de usarse desde listMySales.
- */
+/** IDs recordados en este navegador (alta local + ventas abiertas). El listado no los usa. */
 export function listRememberedSaleIds(userId?: string | number | null): string[] {
   const uid = userId != null ? String(userId) : readAuthUserId()
   const fromUser = uid ? readStore()[uid] ?? [] : []

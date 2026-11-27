@@ -7,10 +7,16 @@ import type { QuotationData } from "@/components/quotation-form"
 import { EmissionWizard } from "@/components/issuance/emission-wizard"
 import { OmintEmissionFlow } from "@/components/issuance/omint-emission-flow"
 import { InterAssistEmissionFlow } from "@/components/issuance/inter-assist-emission-flow"
+import { NewTravelEmissionFlow } from "@/components/issuance/new-travel-emission-flow"
+import { TerrawindEmissionFlow } from "@/components/issuance/terrawind-emission-flow"
 import { PlanSummarySidebar } from "@/components/issuance/plan-summary-sidebar"
 import { normalizeCompanyCode } from "@/lib/issuance/schema-utils"
 import { isOmintCompany } from "@/lib/issuance/omint-session"
 import { isInterAssistCompany } from "@/lib/issuance/inter-assist-session"
+import { isNewTravelCompany } from "@/lib/issuance/new-travel-session"
+import { isTerrawindCompany } from "@/lib/issuance/terrawind-session"
+import { isUniversalCompany } from "@/lib/issuance/universal-session"
+import { UniversalEmissionFlow } from "@/components/issuance/universal-emission-flow"
 import type { SalePaymentReturnStatus } from "@/lib/issuance/sales-types"
 import type { SelectedPlan } from "@/lib/issuance/types"
 
@@ -39,8 +45,6 @@ const portalUrls: Record<string, string> = {
   omint: "https://core.omintassistance.com.ar/Account/Login",
   omintassistance: "https://core.omintassistance.com.ar/Account/Login",
   omintassist: "https://core.omintassistance.com.ar/Account/Login",
-  terrawind: "https://emision.terrawind.us/",
-  terrawindglobalprotection: "https://emision.terrawind.us/",
 }
 
 export function PlanEmissionView({
@@ -56,7 +60,10 @@ export function PlanEmissionView({
   const portalUrl = portalUrls[companyKey]
   const omint = isOmintCompany(plan.empresaCotizacion)
   const interAssist = isInterAssistCompany(plan.empresaCotizacion)
-  const hasApiEmission = omint || interAssist
+  const newTravel = isNewTravelCompany(plan.empresaCotizacion)
+  const terrawind = isTerrawindCompany(plan.empresaCotizacion)
+  const universal = isUniversalCompany(plan.empresaCotizacion)
+  const hasApiEmission = omint || interAssist || newTravel || terrawind || universal
   const resolvedQuoteId = quoteId || String(plan.id)
 
   const [saleAmount, setSaleAmount] = useState<number | null>(null)
@@ -65,8 +72,14 @@ export function PlanEmissionView({
   const subtitle = omint
     ? `${plan.empresaCotizacion} · Completá los datos para emitir`
     : interAssist
-      ? `${plan.empresaCotizacion} · Pasajeros, pago simulado y voucher`
-      : "Completá el formulario para emitir la asistencia seleccionada"
+      ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
+      : newTravel
+        ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
+        : terrawind
+          ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
+          : universal
+            ? `${plan.empresaCotizacion} · Pasajeros, pago simulado y voucher`
+            : "Completá el formulario para emitir la asistencia seleccionada"
 
   return (
     <div className="w-full max-w-6xl mx-auto flex flex-col gap-4">
@@ -108,6 +121,44 @@ export function PlanEmissionView({
             />
           ) : interAssist ? (
             <InterAssistEmissionFlow
+              plan={plan}
+              quotationData={quotationData}
+              initialSaleId={initialSaleId}
+              paymentReturn={paymentReturn}
+              onSaleAmountChange={(amount, currency) => {
+                setSaleAmount(amount)
+                setSaleCurrency(currency)
+              }}
+              onBack={onBack}
+            />
+          ) : newTravel ? (
+            <NewTravelEmissionFlow
+              quoteId={resolvedQuoteId}
+              plan={plan}
+              quotationData={quotationData}
+              initialSaleId={initialSaleId}
+              paymentReturn={paymentReturn}
+              onSaleAmountChange={(amount, currency) => {
+                setSaleAmount(amount)
+                setSaleCurrency(currency)
+              }}
+              onBack={onBack}
+            />
+          ) : universal ? (
+            <UniversalEmissionFlow
+              plan={plan}
+              quotationData={quotationData}
+              initialSaleId={initialSaleId}
+              paymentReturn={paymentReturn}
+              onSaleAmountChange={(amount, currency) => {
+                setSaleAmount(amount)
+                setSaleCurrency(currency)
+              }}
+              onBack={onBack}
+            />
+          ) : terrawind ? (
+            <TerrawindEmissionFlow
+              quoteId={resolvedQuoteId}
               plan={plan}
               quotationData={quotationData}
               initialSaleId={initialSaleId}

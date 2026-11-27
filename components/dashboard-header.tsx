@@ -36,7 +36,7 @@ const VIEW_TITLES: Record<string, { label: string; section?: string }> = {
   results: { label: "Resultados", section: "Cotizador" },
   emission: { label: "Emitir Plan", section: "Cotizador" },
   promotions: { label: "Promociones" },
-  issuances: { label: "Emisiones", section: "Cotizador" },
+  issuances: { label: "Todas las ventas", section: "Cotizador" },
   "my-sales": { label: "Mis ventas", section: "Cotizador" },
   settings: { label: "Configuración" },
   "admin-users-agencies": { label: "Usuarios y Agencias", section: "Administración" },

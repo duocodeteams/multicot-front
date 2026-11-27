@@ -84,6 +84,8 @@ export function buildInterAssistQuoteSnapshot(
   const trip_type = mapTripTypeToApi(quotationData.tipoViaje) as InterAssistQuoteSnapshot["trip_type"]
   const days_range = trip_type === "multiviaje" ? mapDaysRange(quotationData.tipoViaje) : null
 
+  // Importe de la cotización (markup ya aplicado en final_rate / final_rate_usd).
+  // Inter cobra en pesos en su cuenta: el panel no convierte ni calcula ese monto.
   const currency = (plan.priceUsd !== undefined ? "USD" : "ARS").toUpperCase()
   const amount = plan.priceUsd ?? plan.priceArs ?? plan.price
 
@@ -92,7 +94,8 @@ export function buildInterAssistQuoteSnapshot(
     .map((a) => parseInt(String(a), 10))
     .filter((n) => Number.isFinite(n))
 
-  return {
+  const promocion_id = resolveInterAssistPromocionId(plan)
+  const quote = {
     departure_date: quotationData.desde,
     return_date: trip_type === "multiviaje" ? null : quotationData.hasta || null,
     ages,
@@ -103,9 +106,28 @@ export function buildInterAssistQuoteSnapshot(
     amount: Number(amount).toFixed(2),
     currency,
     plan_name: plan.name,
-    promocion_id: 0,
+    // Id de promo de GET/POST quotes (plans[].promocion_id). 0 = sin promo.
+    promocion_id,
     markup: "0",
   }
+  console.log("[Inter Assist] snapshot quote (promo)", {
+    planPromocionId: plan.promocionId,
+    quote_promocion_id: quote.promocion_id,
+    plan_name: quote.plan_name,
+    amount: quote.amount,
+    currency: quote.currency,
+  })
+  return quote
+}
+
+/** Lee `promocion_id` del plan cotizado; si no viene, 0. */
+export function resolveInterAssistPromocionId(plan: SelectedPlan): number {
+  const extra = plan as SelectedPlan & { promocion_id?: number | string | null }
+  const raw = plan.promocionId ?? extra.promocion_id
+  if (raw === null || raw === undefined || raw === "") return 0
+  const n = typeof raw === "number" ? raw : Number(String(raw).trim())
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.trunc(n)
 }
 
 /** quote_id Inter Assist = plan_id numérico de la cotización. */

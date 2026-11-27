@@ -55,6 +55,12 @@ export type Plan = {
   discountPct?: number
   /** Nombre de la promo; también se refleja en badge. */
   promotionName?: string | null
+  /** Inter Assist: id de promo para el snapshot de venta. */
+  promocionId?: number
+  /** Universal: `final_rate_usd` crudo, con markup. */
+  finalRateUsd?: number
+  /** Universal: `final_rate` local crudo, con markup. */
+  finalRateLocal?: number
   badge: string | null
   coverage: string[]
   maxCoverage: string
@@ -148,6 +154,14 @@ export function getPlanPromotionPct(plan: Plan): number {
   return 0
 }
 
+/** `plans[].promocion_id` del back → número > 0, o undefined si null/ausente. */
+export function parsePromocionId(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined
+  const n = typeof value === "number" ? value : Number(String(value).trim())
+  if (!Number.isFinite(n) || n <= 0) return undefined
+  return Math.trunc(n)
+}
+
 /**
  * Ordena planes priorizando promociones: mayor % primero, luego el resto
  * (sin promo) por menor precio. Empates entre promos también por menor precio.
@@ -175,6 +189,9 @@ function generatePlansFromBackend(backendResponse: any, days: number): Plan[] | 
       const rawExchange = parseOptionalRate(planData.exchange_rate)
       let priceUsd = parseOptionalRate(planData.final_rate_usd)
       let priceArs = parseOptionalRate(planData.final_rate)
+      // Precios que vio el usuario (markup incluido), antes de ocultar una moneda en la tarjeta.
+      const finalRateUsd = priceUsd
+      const finalRateLocal = priceArs
       let basePriceUsd = parseOptionalRate(planData.base_rate_usd)
       let basePriceArs = parseOptionalRate(planData.base_rate)
       let exchange_rate = parseExchangeRate(planData.exchange_rate)
@@ -199,6 +216,18 @@ function generatePlansFromBackend(backendResponse: any, days: number): Plan[] | 
         typeof planData.promotion_name === "string" && planData.promotion_name.trim()
           ? planData.promotion_name.trim()
           : null
+      // Campo crudo del back: plans[].promocion_id (no promotion_name / discount_pct).
+      const rawPromocionId =
+        planData?.promocion_id ?? planData?.["promocion_id"] ?? null
+      const promocionId = parsePromocionId(rawPromocionId)
+      console.log("[cotización] promo map", {
+        plan_id: planData?.plan_id ?? planData?.id,
+        company: planData?.company,
+        raw_promocion_id: rawPromocionId,
+        mapped_promocionId: promocionId ?? 0,
+        discount_pct: planData?.discount_pct,
+        promotion_name: planData?.promotion_name,
+      })
       const hasDistinctBase =
         (basePriceUsd !== undefined && priceUsd !== undefined && basePriceUsd > priceUsd) ||
         (basePriceArs !== undefined && priceArs !== undefined && basePriceArs > priceArs)
@@ -231,7 +260,7 @@ function generatePlansFromBackend(backendResponse: any, days: number): Plan[] | 
 
       return {
         // Omint: `id` = quotationId|productId (POST /v1/sales quote_id).
-        // Inter Assist: quote_id = `plan_id` numérico (también en planId).
+        // Inter Assist / New Travel: quote_id = `plan_id` (también en planId).
         id: planData.id ?? planData.plan_id,
         planId: planData.plan_id,
         name: planData.plan_name ?? planData.plan ?? "Plan",
@@ -242,6 +271,9 @@ function generatePlansFromBackend(backendResponse: any, days: number): Plan[] | 
         basePriceArs,
         discountPct,
         promotionName: badge,
+        promocionId,
+        finalRateUsd,
+        finalRateLocal,
         pricePerDay: days > 0 ? Math.round(price / days) : price,
         badge,
         coverage,
@@ -1000,6 +1032,7 @@ export function QuotationResults({ data, backendResponse, onBack, onSelectPlan, 
                     type="button"
                     onClick={() => onSelectPlan?.({
                       ...plan,
+                      promocionId: plan.promocionId,
                       tarifaTotalUnPago: plan.price,
                       tarifaNeta: plan.price,
                       totalUsd: plan.priceUsd ?? plan.price
@@ -1218,6 +1251,7 @@ export function QuotationResults({ data, backendResponse, onBack, onSelectPlan, 
                       setIsDialogOpen(false);
                       if (selectedPlan) onSelectPlan?.({
                         ...selectedPlan,
+                        promocionId: selectedPlan.promocionId,
                         tarifaTotalUnPago: selectedPlan.price,
                         tarifaNeta: selectedPlan.price,
                         totalUsd: selectedPlan.priceUsd ?? selectedPlan.price

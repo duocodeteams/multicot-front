@@ -17,15 +17,28 @@ import type {
 import type {
   CreateInterAssistSaleRequest,
   InterAssistSale,
-  SimulatePaymentRequest,
+  InterAssistVoucherLang,
 } from "../issuance/inter-assist-types"
+import type {
+  CreateUniversalSaleRequest,
+  UniversalSale,
+} from "../issuance/universal-types"
+import type {
+  CreateNewTravelSaleRequest,
+  NewTravelDocumentTypeItem,
+  NewTravelSale,
+} from "../issuance/new-travel-types"
+import type { CreateTerrawindSaleRequest } from "../issuance/terrawind-types"
 import type {
   ConfirmSalePaymentResponse,
   CreateSalePaymentRequest,
   CreateSalePaymentResponse,
+  ListSalesParams,
+  SimulatePaymentResult,
   Sale,
   SaleCatalogItem,
   SaleCompanySlug,
+  SaleListResponse,
   SalePassengersPayload,
   SalePassengersResponse,
 } from "../issuance/sales-types"
@@ -34,15 +47,16 @@ import {
   getOpenSaleByStorageKey,
   persistOpenSale,
 } from "../issuance/sale-persistence"
-import {
-  forgetMySaleId,
-  listRememberedSaleIds,
-  rememberMySaleId,
-} from "../issuance/my-sales-persistence"
+import { rememberMySaleId } from "../issuance/my-sales-persistence"
 import type { QuotationData } from "@/components/quotation-form"
 import type { SelectedPlan } from "../issuance/types"
 
-export type CreateSaleRequest = CreateOmintSaleRequest | CreateInterAssistSaleRequest
+export type CreateSaleRequest =
+  | CreateOmintSaleRequest
+  | CreateInterAssistSaleRequest
+  | CreateUniversalSaleRequest
+  | CreateNewTravelSaleRequest
+  | CreateTerrawindSaleRequest
 
 function getErrorStatus(err: unknown): number | undefined {
   if (err && typeof err === "object" && "status" in err) {
@@ -55,17 +69,24 @@ function getErrorStatus(err: unknown): number | undefined {
 /**
  * Abre o retoma una venta según la guía del back:
  * 1) Si hay sale_id persistido (o preferred) → GET
- * 2) Si no → POST (200/201 idempotente en product_selected)
- * 3) Si POST 409 (ya avanzó de product_selected) → GET del sale_id guardado
+ * 2) Si no → POST (200/201; si había una issued, el back crea otra)
+ * 3) Si POST 409 (venta en curso de otro contexto) → GET del sale_id guardado
  *
- * Guarda siempre `response.id` tras un POST/GET exitoso.
+ * `forceNew` (elegir plan desde resultados): ignora localStorage y pide venta nueva al back.
  */
+function isTerminalEmissionStatus(status: unknown): boolean {
+  const value = String(status || "")
+  return value === "issued" || value === "cancelled"
+}
+
 export async function openOrResumeSale(opts: {
   company: SaleCompanySlug
   quoteId: string
   /** Clave localStorage. Omint=quoteId; Inter Assist=fingerprint del viaje. */
   storageKey?: string
   preferredSaleId?: string | null
+  /** true = cotización/plan nuevo: no reusar sale_id del browser. */
+  forceNew?: boolean
   createPayload: CreateSaleRequest
   plan?: SelectedPlan
   quotationData?: QuotationData
@@ -74,17 +95,25 @@ export async function openOrResumeSale(opts: {
     company,
     quoteId,
     preferredSaleId,
+    forceNew = false,
     createPayload,
     plan,
     quotationData,
   } = opts
   const storageKey = opts.storageKey || quoteId
-  const stored = getOpenSaleByStorageKey(company, storageKey)
+  if (forceNew) {
+    clearOpenSale(company, storageKey)
+  }
+  const stored = forceNew ? null : getOpenSaleByStorageKey(company, storageKey)
   const candidateId = preferredSaleId || stored?.saleId || null
 
   const save = (sale: Sale) => {
     if (sale.id === undefined || sale.id === null || sale.id === "") {
       throw new Error("La respuesta de /v1/sales no trajo id")
+    }
+    if (isTerminalEmissionStatus(sale.emission_status)) {
+      clearOpenSale(company, storageKey)
+      return sale
     }
     persistOpenSale({
       company,
@@ -99,7 +128,16 @@ export async function openOrResumeSale(opts: {
 
   if (candidateId) {
     try {
-      return save(await getSale(candidateId))
+      const existing = await getSale(candidateId)
+      if (isTerminalEmissionStatus(existing.emission_status)) {
+        clearOpenSale(company, storageKey)
+        // Mis ventas / return URL: mostrar voucher. Cotización nueva: POST otra venta.
+        if (preferredSaleId && !forceNew) {
+          return existing
+        }
+      } else {
+        return save(existing)
+      }
     } catch (err) {
       const status = getErrorStatus(err)
       if (status === 404 || status === 403) {
@@ -116,17 +154,16 @@ export async function openOrResumeSale(opts: {
 
   try {
     const created = await createSale(createPayload)
-    // 200 o 201: siempre persistir response.id (también Inter Assist)
     return save(created)
   } catch (err) {
     const status = getErrorStatus(err)
-    // 409: venta ya avanzada o emitida → solo se retoma con sale_id (GET)
     if (status === 409) {
       const fallbackId =
-        getOpenSaleByStorageKey(company, storageKey)?.saleId || candidateId
+        getOpenSaleByStorageKey(company, storageKey)?.saleId ||
+        (!forceNew ? candidateId : null)
       if (!fallbackId) {
         throw new Error(
-          "Esta cotización ya tiene una venta avanzada/emitida y no hay sale_id guardado. Retomá con GET /v1/sales/{id}."
+          "No se pudo abrir la venta. Reintentá cotizar o retomá desde Mis ventas."
         )
       }
       return save(await getSale(fallbackId))
@@ -145,53 +182,6 @@ export async function createSale(data: CreateSaleRequest): Promise<Sale> {
   return sale
 }
 
-/**
- * Ítem del listado "Mis ventas".
- * status=error: GET falló (distinto de 403/404, que se omiten).
- */
-export type MySaleListItem =
-  | { saleId: string; status: "ok"; sale: Sale }
-  | { saleId: string; status: "error"; error: string }
-
-/**
- * Lista ventas del usuario autenticado.
- *
- * Hoy: IDs en localStorage → GET /v1/sales/{id} en paralelo (ignora 403/404).
- * Cuando el back agregue GET /v1/sales, reemplazar solo el cuerpo de `fetchMySaleIds`
- * / este fetch; la UI sigue consumiendo listMySales.
- */
-async function fetchMySaleIds(userId?: string | number | null): Promise<string[]> {
-  // Provisional — sustituir por: (await apiClient.get<Sale[]>("/v1/sales")).data.map(...)
-  return listRememberedSaleIds(userId)
-}
-
-export async function listMySales(opts?: {
-  userId?: string | number | null
-}): Promise<MySaleListItem[]> {
-  const ids = await fetchMySaleIds(opts?.userId)
-  if (ids.length === 0) return []
-
-  const results = await Promise.all(
-    ids.map(async (saleId): Promise<MySaleListItem | null> => {
-      try {
-        const sale = await getSale(saleId)
-        return { saleId, status: "ok", sale }
-      } catch (err) {
-        const status = getErrorStatus(err)
-        if (status === 403 || status === 404) {
-          forgetMySaleId(saleId, opts?.userId)
-          return null
-        }
-        const message =
-          err instanceof Error ? err.message : "No se pudo cargar la venta"
-        return { saleId, status: "error", error: message }
-      }
-    })
-  )
-
-  return results.filter((item): item is MySaleListItem => item != null)
-}
-
 /** @deprecated alias tipado Omint — preferí createSale */
 export async function createOmintSale(data: CreateOmintSaleRequest): Promise<OmintSale> {
   return createSale(data) as Promise<OmintSale>
@@ -203,13 +193,127 @@ export async function createInterAssistSale(
   return createSale(data)
 }
 
+export async function createUniversalSale(
+  data: CreateUniversalSaleRequest
+): Promise<UniversalSale> {
+  return createSale(data)
+}
+
+export async function createNewTravelSale(
+  data: CreateNewTravelSaleRequest
+): Promise<NewTravelSale> {
+  return createSale(data)
+}
+
+export async function createTerrawindSale(
+  data: CreateTerrawindSaleRequest
+): Promise<Sale> {
+  return createSale(data)
+}
+
 export async function getSale(saleId: string | number): Promise<Sale> {
   const response = await apiClient.get<Sale>(`/v1/sales/${saleId}`)
   return response.data
 }
 
-function catalogPrefix(company: SaleCompanySlug): "omint" | "inter_assist" {
-  return company === "inter_assist" ? "inter_assist" : "omint"
+/**
+ * Cancela una venta.
+ * POST /v1/sales/{id}/cancel — dueño o admin.
+ * Solo si el pago está not_started o rejected. Si está pending o approved, 409.
+ * La respuesta es el detalle con emission_status cancelled.
+ */
+export async function cancelSale(saleId: string | number): Promise<Sale> {
+  const response = await apiClient.post<Sale>(`/v1/sales/${saleId}/cancel`)
+  return response.data
+}
+
+/**
+ * Listado de ventas del usuario autenticado.
+ * GET /v1/sales — admin, agency o seller.
+ * Seller y agency ven solo las suyas (el back filtra por el token): no enviar created_by_user_id.
+ * Admin ve todas, salvo que mande created_by_user_id.
+ */
+export async function listSales(params: ListSalesParams = {}): Promise<SaleListResponse> {
+  const query: Record<string, string | number> = {
+    limit: params.limit ?? 50,
+    offset: params.offset ?? 0,
+  }
+  if (params.emission_status) query.emission_status = params.emission_status
+  if (params.payment_status) query.payment_status = params.payment_status
+  if (params.company) query.company = params.company
+  if (params.agency_id != null && Number.isFinite(params.agency_id)) {
+    query.agency_id = params.agency_id
+  }
+  if (params.created_by_user_id != null && Number.isFinite(params.created_by_user_id)) {
+    query.created_by_user_id = params.created_by_user_id
+  }
+  if (params.created_from) query.created_from = params.created_from
+  if (params.created_to) query.created_to = params.created_to
+
+  const response = await apiClient.get<SaleListResponse>("/v1/sales", {
+    params: query,
+  })
+  return response.data
+}
+
+/** Emisiones aún no concretadas (excluye issued y cancelled). */
+export const PENDING_EMISSION_STATUSES = [
+  "product_selected",
+  "passengers_complete",
+  "emitting",
+  "emission_failed",
+] as const
+
+/**
+ * Listado de emisiones pendientes para admin.
+ * El API filtra un solo `emission_status`; se consultan en paralelo y se unen.
+ */
+export async function listPendingSales(
+  params: Omit<ListSalesParams, "emission_status"> = {}
+): Promise<SaleListResponse> {
+  const limit = params.limit ?? 50
+  const offset = params.offset ?? 0
+  const shared = {
+    payment_status: params.payment_status,
+    company: params.company,
+    agency_id: params.agency_id,
+    created_by_user_id: params.created_by_user_id,
+    created_from: params.created_from,
+    created_to: params.created_to,
+    // Pedimos el máximo por estado y paginamos en memoria sobre el merge
+    limit: 100,
+    offset: 0,
+  }
+
+  const pages = await Promise.all(
+    PENDING_EMISSION_STATUSES.map((emission_status) =>
+      listSales({ ...shared, emission_status })
+    )
+  )
+
+  const merged = pages
+    .flatMap((page) => page.items)
+    .sort((a, b) => {
+      const ta = new Date(a.created_at).getTime()
+      const tb = new Date(b.created_at).getTime()
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0)
+    })
+
+  const total = pages.reduce((sum, page) => sum + (page.total || 0), 0)
+  const items = merged.slice(offset, offset + limit)
+
+  return { items, total, limit, offset }
+}
+
+function catalogPrefix(company: SaleCompanySlug): SaleCompanySlug {
+  if (
+    company === "inter_assist" ||
+    company === "new_travel" ||
+    company === "terrawind"
+  ) {
+    return company
+  }
+  return "omint"
 }
 
 function unwrapCatalog(
@@ -223,6 +327,8 @@ function unwrapCatalog(
  * Catálogo de países según compañía.
  * Omint → /v1/sales/omint/countries
  * Inter Assist → /v1/sales/inter_assist/countries
+ * New Travel → /v1/sales/new_travel/countries
+ * Terrawind → /v1/sales/terrawind/countries (destinos SETW, opcional)
  */
 export async function getSaleCountries(
   company: SaleCompanySlug = "omint"
@@ -234,14 +340,34 @@ export async function getSaleCountries(
 }
 
 /**
- * Provincias del país. Inter Assist solo tiene datos para AR; otros → items: [].
+ * Tipos de documento (opcional).
+ * New Travel → /v1/sales/new_travel/document-types
+ * Terrawind → /v1/sales/terrawind/document-types
+ * Si el endpoint no existe o falla, el caller usa labels locales.
+ */
+export async function getSaleDocumentTypes(
+  company: SaleCompanySlug
+): Promise<NewTravelDocumentTypeItem[]> {
+  const response = await apiClient.get<
+    NewTravelDocumentTypeItem[] | { items: NewTravelDocumentTypeItem[] }
+  >(`/v1/sales/${catalogPrefix(company)}/document-types`)
+  const data = response.data
+  if (Array.isArray(data)) return data
+  return data.items ?? []
+}
+
+/**
+ * Provincias del país.
+ * Inter Assist y New Travel solo tienen datos para AR; otros → items: [].
+ * Terrawind no publica provincias: se reutiliza el catálogo de New Travel (AR).
  */
 export async function getSaleProvinces(
   countryId: string,
   company: SaleCompanySlug = "omint"
 ): Promise<SaleCatalogItem[]> {
+  const prefix = company === "terrawind" ? "new_travel" : catalogPrefix(company)
   const response = await apiClient.get<SaleCatalogItem[] | { items: SaleCatalogItem[] }>(
-    `/v1/sales/${catalogPrefix(company)}/countries/${countryId}/provinces`
+    `/v1/sales/${prefix}/countries/${countryId}/provinces`
   )
   return unwrapCatalog(response.data)
 }
@@ -278,15 +404,6 @@ export async function createSalePayment(
   return response.data
 }
 
-/** Simulación de pasarela propia (Inter Assist). */
-export async function simulateSalePayment(
-  saleId: string | number,
-  payload: SimulatePaymentRequest
-): Promise<Sale> {
-  const response = await apiClient.post<Sale>(`/v1/sales/${saleId}/payment/simulate`, payload)
-  return response.data
-}
-
 export async function confirmSalePayment(
   saleId: string | number
 ): Promise<ConfirmSalePaymentResponse | ConfirmOmintPaymentResponse> {
@@ -296,18 +413,39 @@ export async function confirmSalePayment(
   return response.data
 }
 
-/** URLs de retorno al panel (SPA con basePath /portal). */
-export function buildSalePaymentReturnUrls(saleId: string | number): {
+/**
+ * Pasarela simulada (Universal). Mueve el pago a pending, approved o rejected.
+ * Hay que haber abierto el cobro antes con POST /payment.
+ */
+export async function simulateSalePayment(
+  saleId: string | number,
+  result: SimulatePaymentResult
+): Promise<CreateSalePaymentResponse> {
+  const response = await apiClient.post<CreateSalePaymentResponse>(
+    `/v1/sales/${saleId}/payment/simulate`,
+    { result }
+  )
+  return response.data
+}
+
+/** URLs de retorno del checkout a la página pública /portal/pago. */
+export function buildSalePaymentReturnUrls(
+  saleId: string | number,
+  options?: { retry?: string }
+): {
   return_url_ok: string
   return_url_error: string
   return_url_pending: string
 } {
   const make = (payment: "ok" | "error" | "pending") => {
-    const url = new URL(window.location.href)
-    url.hash = ""
-    url.search = ""
+    const url = new URL(window.location.origin)
+    const path = window.location.pathname
+    const portalIdx = path.indexOf("/portal")
+    const prefix = portalIdx >= 0 ? path.slice(0, portalIdx) : ""
+    url.pathname = `${prefix}/portal/pago`
     url.searchParams.set("sale_id", String(saleId))
     url.searchParams.set("payment", payment)
+    if (options?.retry) url.searchParams.set("retry", options.retry)
     return url.toString()
   }
 
@@ -318,27 +456,83 @@ export function buildSalePaymentReturnUrls(saleId: string | number): {
   }
 }
 
+function voucherAuthErrorMessage(err: unknown): Error | null {
+  const status = getErrorStatus(err)
+  if (status === 403) {
+    return new Error("Sin permiso para descargar el voucher (403).")
+  }
+  return null
+}
+
+function openOrDownloadBlob(blob: Blob, filename: string, preferDownload = false): void {
+  const objectUrl = URL.createObjectURL(blob)
+  if (preferDownload) {
+    const a = document.createElement("a")
+    a.href = objectUrl
+    a.download = filename
+    a.rel = "noopener"
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } else {
+    const win = window.open(objectUrl, "_blank", "noopener,noreferrer")
+    if (!win) {
+      const a = document.createElement("a")
+      a.href = objectUrl
+      a.download = filename
+      a.rel = "noopener"
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+    }
+  }
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+}
+
 /**
  * PDF de voucher vía proxy del back (JWT).
- * Inter Assist no es público: no abrir voucher_url de IA directo en el browser.
+ * Inter Assist y Universal no son públicos: no abrir voucher_url directo en el browser.
+ * Inter Assist, con varios pax: pasar `voucherId` (si no, baja el primero).
+ * Universal tiene un solo PDF por venta: no mandar voucher_id.
  */
 export async function fetchSaleVoucherPdf(
   saleId: string | number,
-  lang: string = "es"
+  lang: InterAssistVoucherLang | string = "es",
+  voucherId?: number | null
 ): Promise<Blob> {
   try {
     const response = await apiClient.get(`/v1/sales/${saleId}/voucher/pdf`, {
+      params: {
+        lang,
+        ...(voucherId != null ? { voucher_id: voucherId } : {}),
+      },
+      responseType: "blob",
+    })
+    return response.data as Blob
+  } catch (err) {
+    const mapped = voucherAuthErrorMessage(err)
+    if (mapped) throw mapped
+    throw err
+  }
+}
+
+/**
+ * Zip con todos los PDFs de la venta (Inter Assist, un voucher por pasajero).
+ * GET /v1/sales/{id}/vouchers/zip
+ */
+export async function fetchSaleVouchersZip(
+  saleId: string | number,
+  lang: InterAssistVoucherLang | string = "es"
+): Promise<Blob> {
+  try {
+    const response = await apiClient.get(`/v1/sales/${saleId}/vouchers/zip`, {
       params: { lang },
       responseType: "blob",
     })
     return response.data as Blob
   } catch (err) {
-    const status = getErrorStatus(err)
-    if (status === 403) {
-      throw new Error(
-        "Sin permiso para descargar el voucher (403). En el portal de Inter Assist la API Key necesita el módulo vouchers."
-      )
-    }
+    const mapped = voucherAuthErrorMessage(err)
+    if (mapped) throw mapped
     throw err
   }
 }
@@ -346,23 +540,22 @@ export async function fetchSaleVoucherPdf(
 /** Descarga el PDF autenticado y lo abre en una pestaña (blob URL). */
 export async function openSaleVoucherPdf(
   saleId: string | number,
-  lang: string = "es"
+  lang: InterAssistVoucherLang | string = "es",
+  voucherId?: number | null
 ): Promise<void> {
-  const blob = await fetchSaleVoucherPdf(saleId, lang)
-  const objectUrl = URL.createObjectURL(blob)
-  const win = window.open(objectUrl, "_blank", "noopener,noreferrer")
-  if (!win) {
-    // Popup bloqueado: forzar descarga
-    const a = document.createElement("a")
-    a.href = objectUrl
-    a.download = `voucher-${saleId}.pdf`
-    a.rel = "noopener"
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-  }
-  // Liberar memoria un rato después de abrir
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+  const blob = await fetchSaleVoucherPdf(saleId, lang, voucherId)
+  const name =
+    voucherId != null ? `voucher-${voucherId}.pdf` : `voucher-${saleId}.pdf`
+  openOrDownloadBlob(blob, name)
+}
+
+/** Descarga el zip con todos los vouchers de la venta. */
+export async function downloadSaleVouchersZip(
+  saleId: string | number,
+  lang: InterAssistVoucherLang | string = "es"
+): Promise<void> {
+  const blob = await fetchSaleVouchersZip(saleId, lang)
+  openOrDownloadBlob(blob, `vouchers-sale-${saleId}.zip`, true)
 }
 
 /** Alias semántico del PDF autenticado (blob + abrir/descargar). */

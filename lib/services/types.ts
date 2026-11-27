@@ -67,6 +67,8 @@ export interface QuotePlan {
   discount_pct?: number | string | null
   /** Nombre de la promo (ej. "PROMO 40% OFF"). */
   promotion_name?: string | null
+  /** Inter Assist: id de promo a mandar en el snapshot de venta. */
+  promocion_id?: number | string | null
 }
 
 export interface CreateQuoteResponse {

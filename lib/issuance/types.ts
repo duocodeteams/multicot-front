@@ -17,6 +17,15 @@ export type SelectedPlan = {
   basePriceArs?: number
   discountPct?: number
   promotionName?: string | null
+  /** Inter Assist: `plans[].promocion_id` de la cotización (0 = sin promo). */
+  promocionId?: number
+  /**
+   * Universal: `final_rate_usd` de la cotización, con markup.
+   * Se conserva aunque la tarjeta muestre solo pesos.
+   */
+  finalRateUsd?: number
+  /** Universal: `final_rate` local de la cotización, con markup. */
+  finalRateLocal?: number
   exchange_rate?: number
   badge: string | null
   coverage: string[]

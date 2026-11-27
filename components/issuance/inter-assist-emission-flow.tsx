@@ -1,15 +1,17 @@
 "use client"
 
 /**
- * Flujo de emisión Inter Assist (convive con Omint).
- * Orden: sale + quote snapshot → pasajeros → payment simulado → simulate → confirm.
+ * Flujo de emisión Inter Assist.
+ * Orden: sale + quote snapshot → pasajeros → checkout Mercado Pago o Payway → confirm.
+ * El panel no llama a Inter Assist ni usa la pasarela simulada.
  */
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Loader2,
   CreditCard,
@@ -30,43 +32,46 @@ import {
 import { toast } from "sonner"
 import type { QuotationData } from "@/components/quotation-form"
 import type { SelectedPlan } from "@/lib/issuance/types"
-import type { SimulatePaymentResult } from "@/lib/issuance/inter-assist-types"
+import type { InterAssistVoucherLang } from "@/lib/issuance/inter-assist-types"
 import {
   buildInterAssistQuoteSnapshot,
+  clearInterAssistSaleContext,
   clearSaleReturnParamsFromUrl,
   resolveInterAssistQuoteId,
   saveInterAssistSaleContext,
 } from "@/lib/issuance/inter-assist-session"
 import type {
+  CreateSalePaymentRequest,
   Sale,
   SaleDocumentType,
   SaleEmergencyContact,
+  SaleFinancingOption,
   SalePassenger,
   SalePaymentMethod,
   SalePaymentReturnStatus,
+  SaleVoucherItem,
+  formatSaleVoucherTraveler,
 } from "@/lib/issuance/sales-types"
+import { getApiErrorStatus } from "@/lib/api"
 import {
-  buildSalePaymentReturnUrls,
   confirmSalePayment,
   createSalePayment,
+  downloadSaleVouchersZip,
   getSale,
   openOrResumeSale,
   openSaleVoucherPdf,
   postSalePassengers,
-  simulateSalePayment,
 } from "@/lib/services"
-import { interAssistStorageKey, persistOpenSale } from "@/lib/issuance/sale-persistence"
+import {
+  clearOpenSaleBySaleId,
+  interAssistStorageKey,
+  persistOpenSale,
+} from "@/lib/issuance/sale-persistence"
+import { copyCheckoutUrl } from "@/lib/issuance/copy-checkout-url"
 import { useSaleLocationCatalog } from "@/hooks/use-sale-location-catalog"
 import { SaleLocationSelects } from "@/components/issuance/sale-location-selects"
 
-type Step =
-  | "loading"
-  | "passengers"
-  | "payment"
-  | "simulating"
-  | "confirming"
-  | "done"
-  | "error"
+type Step = "loading" | "passengers" | "payment" | "confirming" | "done" | "error"
 
 type PassengerForm = {
   is_holder: boolean
@@ -187,9 +192,190 @@ function formatAmount(amount: number | string | null | undefined, currency?: str
   }).format(n)}`
 }
 
+function formatExchangeRate(rate: number | string | null | undefined) {
+  const n = typeof rate === "number" ? rate : Number(rate)
+  if (!Number.isFinite(n) || n <= 0) return null
+  return new Intl.NumberFormat("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(n)
+}
+
+/** Cobro iniciado: ARS desde POST /payment o GET sale.payment_*. */
+type ChargeDisplay = {
+  amount: number | string
+  currency: string
+  exchange_rate?: number | string | null
+}
+
+function resolveChargeDisplay(
+  sale: Sale | null | undefined,
+  fromPayment?: ChargeDisplay | null
+): ChargeDisplay | null {
+  if (fromPayment?.amount != null && fromPayment.currency) {
+    return fromPayment
+  }
+  if (sale?.payment_amount != null && sale.payment_currency) {
+    return {
+      amount: sale.payment_amount,
+      currency: sale.payment_currency,
+      exchange_rate: sale.exchange_rate,
+    }
+  }
+  return null
+}
+
+const PLACEHOLDER_EMAIL = "correo@correo.com"
+const VOUCHER_LANGS: { id: InterAssistVoucherLang; label: string }[] = [
+  { id: "es", label: "Español" },
+  { id: "en", label: "Inglés" },
+  { id: "pt", label: "Portugués" },
+]
+
 function getApiErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message
   return "Ocurrió un error"
+}
+
+function isRealTravelerEmail(value: string): boolean {
+  const email = value.trim().toLowerCase()
+  if (!email || email === PLACEHOLDER_EMAIL) return false
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+}
+
+function parseIsoDate(value: string): { year: number; month: number; day: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null
+  return { year, month, day }
+}
+
+/** Edad cumplida en `onDate`, igual que el back (`_age_on`). */
+function ageOnDate(birthDate: string, onDate: string): number | null {
+  const birth = parseIsoDate(birthDate)
+  const on = parseIsoDate(onDate)
+  if (!birth || !on) return null
+  let years = on.year - birth.year
+  if (on.month < birth.month || (on.month === birth.month && on.day < birth.day)) {
+    years -= 1
+  }
+  return years
+}
+
+function sameAges(actual: number[], expected: number[]): boolean {
+  if (actual.length !== expected.length) return false
+  const left = [...actual].sort((a, b) => a - b)
+  const right = [...expected].sort((a, b) => a - b)
+  return left.every((age, index) => age === right[index])
+}
+
+function isPaywayMethod(method: SalePaymentMethod | null | undefined): boolean {
+  if (!method) return false
+  const id = method.id.trim().toLowerCase()
+  const code = (method.code || "").trim().toLowerCase()
+  return id === "payway" || code === "payway"
+}
+
+function financingOptions(method: SalePaymentMethod): SaleFinancingOption[] {
+  const fromApi = (method.financing || []).filter((option) => option.id)
+  if (fromApi.length > 0) return fromApi
+  const max = method.max_installments
+  if (!max || max < 1) return []
+  return Array.from({ length: max }, (_, index) => ({
+    id: String(index + 1),
+    dues: index + 1,
+  }))
+}
+
+function financingLabel(option: SaleFinancingOption): string {
+  const dues = option.dues ?? Number(option.id)
+  if (!Number.isFinite(dues)) return option.id
+  return dues === 1 ? "1 cuota" : `${dues} cuotas`
+}
+
+function isCheckoutUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false
+  const raw = value.trim()
+  if (!raw) return false
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+  } catch {
+    return false
+  }
+}
+
+function gatewayStorageKey(saleId: string | number) {
+  return `inter_assist_checkout_gateway:${saleId}`
+}
+
+type StoredGateway = {
+  methodId: string
+  cardId?: string
+  financingId?: string
+}
+
+function rememberGateway(
+  saleId: string | number,
+  methodId: string,
+  extra?: { cardId?: string; financingId?: string }
+) {
+  const payload: StoredGateway = {
+    methodId,
+    cardId: extra?.cardId || undefined,
+    financingId: extra?.financingId || undefined,
+  }
+  try {
+    localStorage.setItem(gatewayStorageKey(saleId), JSON.stringify(payload))
+  } catch {
+    /* el navegador puede bloquear storage */
+  }
+}
+
+function readStoredGateway(saleId: string | number): StoredGateway | null {
+  try {
+    const value = localStorage.getItem(gatewayStorageKey(saleId))?.trim()
+    if (!value) return null
+    if (value.startsWith("{")) {
+      const parsed = JSON.parse(value) as StoredGateway
+      if (!parsed?.methodId) return null
+      return parsed
+    }
+    return { methodId: value }
+  } catch {
+    return null
+  }
+}
+
+function readGateway(saleId: string | number): string | null {
+  return readStoredGateway(saleId)?.methodId ?? null
+}
+
+function inferGatewayFromUrl(url: string | null | undefined): string | null {
+  const value = (url || "").toLowerCase()
+  if (value.includes("mercadopago") || value.includes("mercadolibre")) return "mercadopago"
+  if (value.includes("payway") || value.includes("decidir")) return "payway"
+  return null
+}
+
+function chosenGateway(sale: Sale): string | null {
+  return readGateway(sale.id) || inferGatewayFromUrl(sale.checkout_url)
+}
+
+/** Abre el link recién cuando existe. No navega a una pestaña en blanco. */
+function openCheckoutUrl(url: string): boolean {
+  if (!isCheckoutUrl(url)) return false
+  const checkoutWindow = window.open(url, "_blank")
+  if (!checkoutWindow) return false
+  try {
+    checkoutWindow.opener = null
+  } catch {
+    /* la ventana de pago ya no es accesible desde el portal */
+  }
+  return true
 }
 
 export function InterAssistEmissionFlow({
@@ -216,14 +402,28 @@ export function InterAssistEmissionFlow({
   const [submittingPassengers, setSubmittingPassengers] = useState(false)
 
   const [paymentMethods, setPaymentMethods] = useState<SalePaymentMethod[]>([])
+  const [selectedMethodId, setSelectedMethodId] = useState("")
+  const [selectedCardId, setSelectedCardId] = useState("")
+  const [selectedFinancingId, setSelectedFinancingId] = useState("")
   const [busyPayment, setBusyPayment] = useState(false)
+  const payingRef = useRef(false)
+  /** Link listo que el navegador no dejó abrir solo. */
+  const [readyCheckoutUrl, setReadyCheckoutUrl] = useState<string | null>(null)
+  /** Confirmación pendiente: no abrir otro POST /payment. */
+  const [holdNewCheckout, setHoldNewCheckout] = useState(false)
+  const [gatewayLocked, setGatewayLocked] = useState(false)
+  /** Snapshot ARS del POST /payment (hasta que el GET traiga payment_*). */
+  const [chargeFromPayment, setChargeFromPayment] = useState<ChargeDisplay | null>(null)
 
   const [confirmResult, setConfirmResult] = useState<{
     payment_received: boolean
     voucher_number?: string | null
     voucher_url?: string | null
+    vouchers?: SaleVoucherItem[]
   } | null>(null)
   const [openingVoucher, setOpeningVoucher] = useState(false)
+  const [openingZip, setOpeningZip] = useState(false)
+  const [voucherLang, setVoucherLang] = useState<InterAssistVoucherLang>("es")
 
   const fallbackAges = (quotationData?.edades ?? [])
     .map((a) => Number(a))
@@ -233,33 +433,58 @@ export function InterAssistEmissionFlow({
   const applySale = useCallback(
     (next: Sale) => {
       setSale(next)
+      // Sidebar / cotización: siempre el USD cotizado (sale.amount), no el cobro ARS.
       const parsedAmount = Number(next.amount)
       onSaleAmountChange?.(
         Number.isFinite(parsedAmount) ? parsedAmount : null,
         next.currency
       )
-      if (next.payment_methods?.length) {
+      if (next.payment_amount != null && next.payment_currency) {
+        setChargeFromPayment({
+          amount: next.payment_amount,
+          currency: next.payment_currency,
+          exchange_rate: next.exchange_rate,
+        })
+      }
+      if (Array.isArray(next.payment_methods)) {
         setPaymentMethods(next.payment_methods)
+      }
+      const status = String(next.payment_status || "")
+      if (status === "pending" || status === "rejected") {
+        setGatewayLocked(true)
+        const stored = readStoredGateway(next.id)
+        const chosen = stored?.methodId || inferGatewayFromUrl(next.checkout_url)
+        if (chosen) setSelectedMethodId(chosen)
+        if (stored?.cardId) setSelectedCardId(stored.cardId)
+        if (stored?.financingId) setSelectedFinancingId(stored.financingId)
       }
       if (plan && quotationData) {
         const quoteId = resolveInterAssistQuoteId(plan)
         const quote = buildInterAssistQuoteSnapshot(plan, quotationData)
         const storageKey = interAssistStorageKey(quoteId, quote)
-        persistOpenSale({
-          company: "inter_assist",
-          quoteId,
-          storageKey,
-          saleId: next.id,
-          plan,
-          quotationData,
-        })
-        saveInterAssistSaleContext({
-          company: "inter_assist",
-          saleId: String(next.id),
-          quoteId,
-          plan,
-          quotationData,
-        })
+        const terminal =
+          String(next.emission_status) === "issued" ||
+          String(next.emission_status) === "cancelled"
+        if (terminal) {
+          clearOpenSaleBySaleId(next.id)
+          clearInterAssistSaleContext()
+        } else {
+          persistOpenSale({
+            company: "inter_assist",
+            quoteId,
+            storageKey,
+            saleId: next.id,
+            plan,
+            quotationData,
+          })
+          saveInterAssistSaleContext({
+            company: "inter_assist",
+            saleId: String(next.id),
+            quoteId,
+            plan,
+            quotationData,
+          })
+        }
       }
     },
     [onSaleAmountChange, plan, quotationData]
@@ -267,34 +492,38 @@ export function InterAssistEmissionFlow({
 
   const resolveStepFromSale = useCallback(
     (next: Sale, returnStatus?: SalePaymentReturnStatus | null) => {
-      // Venta ya finalizada: retomar voucher, no reiniciar el flujo.
+      // Venta ya finalizada: mostrar voucher. Ya no queda como "venta abierta".
       if (next.emission_status === "issued") {
+        clearOpenSaleBySaleId(next.id)
+        clearInterAssistSaleContext()
         setConfirmResult({
           payment_received: true,
           voucher_number: next.voucher_number,
           voucher_url: next.voucher_url,
+          vouchers: next.vouchers,
         })
         setStep("done")
         return
       }
 
+      if (returnStatus === "ok" || returnStatus === "error" || returnStatus === "pending") {
+        setStep("confirming")
+        return
+      }
+
       if (next.payment_status === "rejected") {
-        setErrorMessage("El pago fue rechazado. Podés iniciar un nuevo cobro simulado.")
+        setHoldNewCheckout(false)
+        setGatewayLocked(true)
+        setErrorMessage("El pago fue rechazado o cancelado. Podés reintentar con la misma pasarela.")
+        setPaymentMethods(next.payment_methods || [])
         setStep("payment")
         return
       }
 
-      if (
-        returnStatus === "ok" ||
-        returnStatus === "pending" ||
-        next.payment_status === "pending"
-      ) {
-        setStep("payment")
-        return
-      }
-
-      if (returnStatus === "error") {
-        setErrorMessage("Hubo un problema con el cobro. Reintentá desde esta pantalla.")
+      if (next.payment_status === "pending") {
+        setHoldNewCheckout(true)
+        setGatewayLocked(true)
+        setPaymentMethods(next.payment_methods || [])
         setStep("payment")
         return
       }
@@ -318,7 +547,7 @@ export function InterAssistEmissionFlow({
 
       setStep("passengers")
     },
-    [plan, quotationData]
+    []
   )
 
   useEffect(() => {
@@ -357,6 +586,8 @@ export function InterAssistEmissionFlow({
           quoteId,
           storageKey,
           preferredSaleId: initialSaleId,
+          // Elegir plan desde resultados = venta nueva; no reabrir emitidas del localStorage.
+          forceNew: !initialSaleId,
           createPayload: {
             company: "inter_assist",
             quote_id: quoteId,
@@ -395,6 +626,129 @@ export function InterAssistEmissionFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSaleId, plan?.id])
 
+  const selectedMethod = useMemo(
+    () => paymentMethods.find((method) => method.id === selectedMethodId) ?? null,
+    [paymentMethods, selectedMethodId]
+  )
+  const payway = isPaywayMethod(selectedMethod)
+  const cards = useMemo(
+    () => (payway ? selectedMethod?.cards || [] : []),
+    [payway, selectedMethod]
+  )
+  const installments = useMemo(
+    () => (payway && selectedMethod ? financingOptions(selectedMethod) : []),
+    [payway, selectedMethod]
+  )
+
+  useEffect(() => {
+    setSelectedMethodId((current) => {
+      if (gatewayLocked && current && paymentMethods.some((method) => method.id === current)) {
+        return current
+      }
+      if (!gatewayLocked && paymentMethods.some((method) => method.id === current)) return current
+      if (gatewayLocked) return current
+      return paymentMethods.length === 1 ? paymentMethods[0].id : ""
+    })
+  }, [paymentMethods, gatewayLocked])
+
+  useEffect(() => {
+    if (!payway) {
+      setSelectedCardId("")
+      setSelectedFinancingId("")
+      return
+    }
+    setSelectedCardId((current) => (cards.some((card) => card.id === current) ? current : ""))
+    setSelectedFinancingId((current) =>
+      installments.some((option) => option.id === current) ? current : ""
+    )
+  }, [payway, cards, installments])
+
+  useEffect(() => {
+    if (step !== "confirming" || !sale?.id) return
+    let cancelled = false
+
+    async function runConfirm() {
+      try {
+        const result = await confirmSalePayment(sale!.id)
+        if (cancelled) return
+        setConfirmResult(result)
+        if (result.payment_received) {
+          const refreshed = await getSale(sale!.id)
+          if (cancelled) return
+          clearOpenSaleBySaleId(sale!.id)
+          clearInterAssistSaleContext()
+          // Preferir vouchers[] del GET (todos los pax); el confirm a veces trae menos.
+          const mergedVouchers =
+            (refreshed.vouchers?.length || 0) >= (result.vouchers?.length || 0)
+              ? refreshed.vouchers
+              : result.vouchers
+          setConfirmResult({
+            ...result,
+            voucher_number: refreshed.voucher_number ?? result.voucher_number,
+            voucher_url: refreshed.voucher_url ?? result.voucher_url,
+            vouchers: mergedVouchers,
+          })
+          applySale(refreshed)
+          setStep("done")
+          const count = mergedVouchers?.length || 0
+          toast.success("Emisión Inter Assist completada", {
+            description:
+              count > 1
+                ? `${count} vouchers emitidos`
+                : result.voucher_number
+                  ? `Voucher ${result.voucher_number}`
+                  : "Pago aprobado",
+          })
+          return
+        }
+
+        const refreshed = await getSale(sale!.id)
+        if (cancelled) return
+        applySale(refreshed)
+        setPaymentMethods(refreshed.payment_methods || [])
+        setHoldNewCheckout(true)
+        setErrorMessage(null)
+        setStep("payment")
+        toast.message("El pago sigue pendiente", {
+          description: "Podés reintentar la confirmación. No hace falta abrir otro cobro.",
+        })
+      } catch (err) {
+        if (cancelled) return
+        const message = getApiErrorMessage(err)
+        const status = getApiErrorStatus(err)
+        if (status === 409) {
+          try {
+            const refreshed = await getSale(sale!.id)
+            if (!cancelled) {
+              applySale(refreshed)
+              setPaymentMethods(refreshed.payment_methods || [])
+            }
+          } catch {
+            /* el error de confirmación alcanza para volver a elegir medio */
+          }
+          if (cancelled) return
+          setHoldNewCheckout(false)
+          setGatewayLocked(true)
+          setErrorMessage(
+            message || "El pago fue rechazado o cancelado. Podés reintentar con la misma pasarela."
+          )
+          setStep("payment")
+          toast.error("Pago rechazado", { description: message })
+          return
+        }
+        setErrorMessage(message)
+        setStep("payment")
+        toast.error("No se pudo confirmar el pago", { description: message })
+      }
+    }
+
+    void runConfirm()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, sale?.id])
+
   const holderCountryId = passengers.find((p) => p.is_holder)?.country_id || ""
   const {
     countries,
@@ -427,11 +781,20 @@ export function InterAssistEmissionFlow({
     if (!emergency.phone.trim()) errors["emergency.phone"] = "Requerido"
     if (!emergency.email.trim()) errors["emergency.email"] = "Requerido"
 
+    const departure = sale?.departure_date || departureDate
+    const quotedAges = sale?.quoted_ages?.length ? sale.quoted_ages : fallbackAges
+    const agesAtDeparture: number[] = []
+
     passengers.forEach((p, index) => {
       const prefix = `p.${index}`
       if (!p.first_name.trim()) errors[`${prefix}.first_name`] = "Requerido"
       if (!p.last_name.trim()) errors[`${prefix}.last_name`] = "Requerido"
       if (!p.birth_date) errors[`${prefix}.birth_date`] = "Requerido"
+      else if (departure) {
+        const age = ageOnDate(p.birth_date, departure)
+        if (age === null || age < 0) errors[`${prefix}.birth_date`] = "Fecha inválida"
+        else agesAtDeparture.push(age)
+      }
       if (!p.document_number.trim()) errors[`${prefix}.document_number`] = "Requerido"
 
       const docKey = `${p.document_type}:${p.document_number.trim().toLowerCase()}`
@@ -441,7 +804,9 @@ export function InterAssistEmissionFlow({
       }
 
       if (p.is_holder) {
-        if (!p.email.trim()) errors[`${prefix}.email`] = "Requerido"
+        if (!isRealTravelerEmail(p.email)) {
+          errors[`${prefix}.email`] = "Tiene que ser un email real"
+        }
         if (!p.phone.trim()) errors[`${prefix}.phone`] = "Requerido"
         if (!p.country_id.trim()) errors[`${prefix}.country_id`] = "Requerido"
         // Inter Assist: provincias solo para AR; otros países → items []
@@ -458,6 +823,20 @@ export function InterAssistEmissionFlow({
 
     if (passengers.filter((p) => p.is_holder).length !== 1) {
       errors.holder = "Debe haber exactamente un titular"
+    }
+
+    if (!passengers.some((p) => isRealTravelerEmail(p.email))) {
+      errors.email = "Al menos un viajero tiene que tener un email real"
+    }
+
+    if (
+      quotedAges.length > 0 &&
+      departure &&
+      agesAtDeparture.length === passengers.length &&
+      !sameAges(agesAtDeparture, quotedAges)
+    ) {
+      errors.ages =
+        "La cantidad de pasajeros y las edades a la fecha de salida tienen que coincidir con la cotización"
     }
 
     setFieldErrors(errors)
@@ -530,123 +909,125 @@ export function InterAssistEmissionFlow({
     }
   }
 
-  const handleStartPayment = async () => {
+  const handleStartPayment = async (_options?: { forceNew?: boolean }) => {
     if (!sale?.id) return
-    setBusyPayment(true)
-    setErrorMessage(null)
-    try {
-      const urls = buildSalePaymentReturnUrls(sale.id)
-      await createSalePayment(sale.id, {
-        payment_method_id: "simulated",
-        ...urls,
-      })
-      const refreshed = await getSale(sale.id)
-      applySale(refreshed)
-      toast.success("Cobro simulado abierto", {
-        description: "Elegí el resultado del pago para continuar",
-      })
-    } catch (err) {
-      toast.error("No se pudo abrir el cobro", { description: getApiErrorMessage(err) })
-    } finally {
-      setBusyPayment(false)
+    if (!selectedMethodId) {
+      toast.error("Elegí un medio de pago")
+      return
     }
-  }
+    if (payway && !selectedCardId) {
+      toast.error("Elegí la tarjeta")
+      return
+    }
+    if (payway && !selectedFinancingId) {
+      toast.error("Elegí las cuotas")
+      return
+    }
 
-  const handleSimulate = async (result: SimulatePaymentResult) => {
-    if (!sale?.id) return
+    const travelerEmails = (sale.passengers?.length ? sale.passengers : passengers).map(
+      (passenger) => passenger.email || ""
+    )
+    if (!travelerEmails.some((email) => isRealTravelerEmail(email))) {
+      toast.error("Al menos un viajero tiene que tener un email real", {
+        description: "Sin eso el checkout no se puede abrir.",
+      })
+      setStep("passengers")
+      return
+    }
+
+    if (payingRef.current) return
+    payingRef.current = true
     setBusyPayment(true)
-    setStep("simulating")
     setErrorMessage(null)
+    setReadyCheckoutUrl(null)
     try {
-      // Si todavía no hay checkout pendiente, lo abrimos primero
-      if (sale.payment_status === "not_started" || !sale.payment_status) {
-        const urls = buildSalePaymentReturnUrls(sale.id)
-        await createSalePayment(sale.id, {
-          payment_method_id: "simulated",
-          ...urls,
+      // El backend arma return_url_* con PORTAL_BASE_URL; no las mandamos desde el front.
+      const body: CreateSalePaymentRequest = {
+        payment_method_id: selectedMethodId,
+      }
+      if (payway) {
+        body.credit_card_id = selectedCardId
+        body.financing_id = selectedFinancingId
+      }
+
+      const result = await createSalePayment(sale.id, body)
+      if (!isCheckoutUrl(result.checkout_url)) {
+        throw new Error("El link de pago todavía no está listo. Esperá un momento y volvé a intentar.")
+      }
+
+      if (result.amount != null && result.currency) {
+        setChargeFromPayment({
+          amount: result.amount,
+          currency: result.currency,
+          exchange_rate: result.exchange_rate,
         })
       }
 
-      await simulateSalePayment(sale.id, { result })
-      const afterSim = await getSale(sale.id)
-      applySale(afterSim)
-
-      if (result === "rejected") {
-        setErrorMessage("Pago rechazado (simulación).")
-        setStep("payment")
-        toast.error("Pago rechazado")
-        return
-      }
-
-      if (result === "pending") {
-        setStep("payment")
-        toast.message("Pago pendiente", {
-          description: "Podés confirmar más tarde o simular approved",
-        })
-        return
-      }
-
-      // approved → confirm para emitir voucher en Inter Assist
-      setStep("confirming")
-      const confirm = await confirmSalePayment(sale.id)
+      rememberGateway(sale.id, selectedMethodId, {
+        cardId: payway ? selectedCardId : undefined,
+        financingId: payway ? selectedFinancingId : undefined,
+      })
+      setGatewayLocked(true)
+      setReadyCheckoutUrl(result.checkout_url)
       const refreshed = await getSale(sale.id)
       applySale(refreshed)
-      setConfirmResult(confirm)
+      setHoldNewCheckout(true)
 
-      if (confirm.payment_received) {
-        // Mantener sale_id para retomar por GET + emission_status=issued
-        setStep("done")
-        toast.success("Emisión Inter Assist completada", {
-          description: confirm.voucher_number
-            ? `Voucher ${confirm.voucher_number}`
-            : "Voucher generado",
+      if (openCheckoutUrl(result.checkout_url)) {
+        toast.message("Checkout abierto", {
+          description: "Se abrió en otra ventana. Esta queda en el portal para confirmar el pago.",
         })
       } else {
-        setStep("payment")
-        toast.message("El pago sigue pendiente")
+        toast.message("El link de pago ya está listo", {
+          description: "El navegador bloqueó la ventana. Tocá Abrir checkout.",
+        })
       }
     } catch (err) {
       const message = getApiErrorMessage(err)
       setErrorMessage(message)
-      setStep("payment")
-      toast.error("No se pudo completar el pago/emisión", { description: message })
+      toast.error("No se pudo abrir el pago", { description: message })
     } finally {
+      payingRef.current = false
       setBusyPayment(false)
     }
   }
 
-  const handleConfirmPending = async () => {
+  const handleResumeCheckout = () => {
+    const url = readyCheckoutUrl || sale?.checkout_url
+    if (!isCheckoutUrl(url)) {
+      toast.error("El link de pago todavía no está listo")
+      return
+    }
+    if (!openCheckoutUrl(url)) {
+      setReadyCheckoutUrl(url)
+      toast.error("No se pudo abrir el checkout", {
+        description: "Permití ventanas emergentes para este sitio e intentá de nuevo.",
+      })
+    }
+  }
+
+  const handleCopyCheckout = async () => {
+    const url = readyCheckoutUrl || sale?.checkout_url
+    if (!isCheckoutUrl(url)) {
+      toast.error("Todavía no hay link de pago para copiar")
+      return
+    }
+    const ok = await copyCheckoutUrl(url)
+    if (ok) toast.success("Link de pago copiado")
+    else toast.error("No se pudo copiar el link")
+  }
+
+  const handleRetryConfirm = () => {
     if (!sale?.id) return
-    setBusyPayment(true)
+    setErrorMessage(null)
     setStep("confirming")
-    try {
-      const confirm = await confirmSalePayment(sale.id)
-      const refreshed = await getSale(sale.id)
-      applySale(refreshed)
-      setConfirmResult(confirm)
-      if (confirm.payment_received) {
-        setStep("done")
-        toast.success("Emisión completada")
-      } else {
-        setStep("payment")
-        toast.message("Pago aún pendiente")
-      }
-    } catch (err) {
-      setErrorMessage(getApiErrorMessage(err))
-      setStep("payment")
-      toast.error("No se pudo confirmar", { description: getApiErrorMessage(err) })
-    } finally {
-      setBusyPayment(false)
-    }
   }
 
-  if (step === "loading" || step === "simulating" || step === "confirming") {
+  if (step === "loading" || step === "confirming") {
     const label =
       step === "confirming"
         ? "Confirmando pago y emitiendo voucher…"
-        : step === "simulating"
-          ? "Simulando resultado de pago…"
-          : "Preparando emisión Inter Assist…"
+        : "Preparando emisión Inter Assist…"
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16">
@@ -674,7 +1055,7 @@ export function InterAssistEmissionFlow({
           <div className="flex flex-wrap gap-2">
             {canRetryConfirm && (
               <Button
-                onClick={() => void handleConfirmPending()}
+                onClick={handleRetryConfirm}
                 disabled={busyPayment}
                 className="w-fit gap-2"
               >
@@ -694,6 +1075,7 @@ export function InterAssistEmissionFlow({
   }
 
   if (step === "done") {
+    const paid = resolveChargeDisplay(sale, chargeFromPayment)
     return (
       <Card className="border-emerald-500/30">
         <CardHeader>
@@ -704,46 +1086,172 @@ export function InterAssistEmissionFlow({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {sale && (
-            <p className="text-sm text-muted-foreground">
-              Importe:{" "}
-              <span className="font-semibold text-foreground">
-                {formatAmount(sale.amount, sale.currency)}
-              </span>
-            </p>
-          )}
-          {(confirmResult?.voucher_number || sale?.voucher_number) && (
-            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
-              <p className="text-xs text-muted-foreground">Nº de voucher</p>
-              <p className="font-mono font-medium">
-                {confirmResult?.voucher_number || sale?.voucher_number}
-              </p>
+            <div className="text-sm text-muted-foreground space-y-1">
+              {paid ? (
+                <>
+                  <p>
+                    Cobrado:{" "}
+                    <span className="font-semibold text-foreground">
+                      {formatAmount(paid.amount, paid.currency)}
+                    </span>
+                  </p>
+                  <p>
+                    Cotizado:{" "}
+                    <span className="font-medium text-foreground">
+                      {formatAmount(sale.amount, sale.currency)}
+                    </span>
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Importe:{" "}
+                  <span className="font-semibold text-foreground">
+                    {formatAmount(sale.amount, sale.currency)}
+                  </span>
+                </p>
+              )}
             </div>
           )}
+          {(() => {
+            const fromConfirm = confirmResult?.vouchers || []
+            const fromSale = sale?.vouchers || []
+            const vouchers =
+              fromSale.length >= fromConfirm.length ? fromSale : fromConfirm
+            const singleNumber = confirmResult?.voucher_number || sale?.voucher_number
+            if (vouchers.length > 0) {
+              return (
+                <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    {vouchers.length === 1 ? "Voucher" : `Vouchers (${vouchers.length})`}
+                  </p>
+                  <ul className="space-y-2">
+                    {vouchers.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">
+                            {formatSaleVoucherTraveler(item)}
+                          </p>
+                          <p className="font-mono text-xs text-muted-foreground">
+                            Voucher {item.number || item.id}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 gap-1 shrink-0"
+                          disabled={openingVoucher || openingZip}
+                          onClick={async () => {
+                            if (!sale?.id) return
+                            setOpeningVoucher(true)
+                            try {
+                              await openSaleVoucherPdf(sale.id, voucherLang, item.id)
+                            } catch (err) {
+                              const message =
+                                err instanceof Error ? err.message : "No se pudo abrir el voucher"
+                              toast.error("Error al abrir voucher", { description: message })
+                            } finally {
+                              setOpeningVoucher(false)
+                            }
+                          }}
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Ver
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            }
+            if (singleNumber) {
+              return (
+                <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
+                  <p className="text-xs text-muted-foreground">Nº de voucher</p>
+                  <p className="font-mono font-medium">{singleNumber}</p>
+                </div>
+              )
+            }
+            return null
+          })()}
           {sale?.id && (
-            <Button
-              className="w-full sm:w-auto gap-2"
-              disabled={openingVoucher}
-              onClick={async () => {
-                setOpeningVoucher(true)
-                try {
-                  // Proxy JWT: no abrir URL de Inter Assist (401 sin API Key)
-                  await openSaleVoucherPdf(sale.id, "es")
-                } catch (err) {
-                  const message =
-                    err instanceof Error ? err.message : "No se pudo abrir el voucher"
-                  toast.error("Error al abrir voucher", { description: message })
-                } finally {
-                  setOpeningVoucher(false)
-                }
-              }}
-            >
-              {openingVoucher ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <ExternalLink className="h-4 w-4" />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:flex-wrap">
+              <div className="flex flex-col gap-1.5">
+                <Label>Idioma del voucher</Label>
+                <Select
+                  value={voucherLang}
+                  onValueChange={(value) => setVoucherLang(value as InterAssistVoucherLang)}
+                >
+                  <SelectTrigger className="w-full sm:w-40">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {VOUCHER_LANGS.map((lang) => (
+                      <SelectItem key={lang.id} value={lang.id}>
+                        {lang.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                className="w-full sm:w-auto gap-2"
+                disabled={openingVoucher || openingZip}
+                onClick={async () => {
+                  setOpeningVoucher(true)
+                  try {
+                    const firstId =
+                      confirmResult?.vouchers?.[0]?.id ?? sale.vouchers?.[0]?.id
+                    await openSaleVoucherPdf(sale.id, voucherLang, firstId)
+                  } catch (err) {
+                    const message =
+                      err instanceof Error ? err.message : "No se pudo abrir el voucher"
+                    toast.error("Error al abrir voucher", { description: message })
+                  } finally {
+                    setOpeningVoucher(false)
+                  }
+                }}
+              >
+                {openingVoucher ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ExternalLink className="h-4 w-4" />
+                )}
+                {((confirmResult?.vouchers?.length || sale.vouchers?.length || 0) > 1)
+                  ? "Ver primer voucher"
+                  : "Ver voucher PDF"}
+              </Button>
+              {((confirmResult?.vouchers?.length || sale.vouchers?.length || 0) > 1) && (
+                <Button
+                  variant="secondary"
+                  className="w-full sm:w-auto gap-2"
+                  disabled={openingVoucher || openingZip}
+                  onClick={async () => {
+                    setOpeningZip(true)
+                    try {
+                      await downloadSaleVouchersZip(sale.id, voucherLang)
+                      toast.success("Zip de vouchers descargado")
+                    } catch (err) {
+                      const message =
+                        err instanceof Error ? err.message : "No se pudo descargar el zip"
+                      toast.error("Error al descargar vouchers", { description: message })
+                    } finally {
+                      setOpeningZip(false)
+                    }
+                  }}
+                >
+                  {openingZip ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="h-4 w-4" />
+                  )}
+                  Descargar todos (ZIP)
+                </Button>
               )}
-              Ver voucher PDF
-            </Button>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -752,6 +1260,19 @@ export function InterAssistEmissionFlow({
 
   if (step === "payment") {
     const pending = sale?.payment_status === "pending"
+    const checkoutUrl = isCheckoutUrl(readyCheckoutUrl)
+      ? readyCheckoutUrl
+      : isCheckoutUrl(sale?.checkout_url)
+        ? sale.checkout_url
+        : null
+    const charge = resolveChargeDisplay(sale, chargeFromPayment)
+    const exchangeLabel = charge ? formatExchangeRate(charge.exchange_rate) : null
+    const visibleMethods = gatewayLocked
+      ? selectedMethod
+        ? [selectedMethod]
+        : []
+      : paymentMethods
+    const showPayway = visibleMethods.some((method) => isPaywayMethod(method))
     return (
       <div className="flex flex-col gap-4">
         {errorMessage && (
@@ -763,20 +1284,42 @@ export function InterAssistEmissionFlow({
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <CreditCard className="h-4 w-4 text-primary" />
-              Pago (pasarela propia)
+              Medio de pago
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              El cobro es simulado. Inter Assist emite el voucher recién cuando el pago está
-              aprobado.
+              {gatewayLocked
+                ? "La pasarela ya quedó elegida. El pago sigue con ese medio."
+                : showPayway
+                  ? "Elegí Mercado Pago o Payway. El checkout se abre cuando el link está listo."
+                  : "El checkout de Mercado Pago se abre cuando el link está listo. Las cuotas se eligen ahí."}
             </p>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             {sale && (
               <div className="rounded-lg bg-primary/8 border border-primary/15 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  Importe
-                </p>
-                <p className="text-2xl font-bold">{formatAmount(sale.amount, sale.currency)}</p>
+                {charge ? (
+                  <>
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      A pagar
+                    </p>
+                    <p className="text-2xl font-bold">
+                      {formatAmount(charge.amount, charge.currency)}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Cotizado: {formatAmount(sale.amount, sale.currency)}
+                      {exchangeLabel ? ` · Tipo de cambio: ${exchangeLabel}` : ""}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      Importe de la cotización
+                    </p>
+                    <p className="text-2xl font-bold">
+                      {formatAmount(sale.amount, sale.currency)}
+                    </p>
+                  </>
+                )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Badge variant="outline">
                     {EMISSION_STATUS_LABELS[String(sale.emission_status)] ||
@@ -789,13 +1332,112 @@ export function InterAssistEmissionFlow({
               </div>
             )}
 
-            {paymentMethods.length > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Medio: {paymentMethods.map((m) => m.code).join(", ")}
+            {visibleMethods.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {gatewayLocked
+                  ? "La pasarela de este pago ya quedó elegida."
+                  : "Esta venta todavía no tiene medios de pago. Volvé a cargar los pasajeros."}
               </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Label>Método</Label>
+                <Select
+                  value={selectedMethodId || undefined}
+                  disabled={gatewayLocked}
+                  onValueChange={(value) => {
+                    if (gatewayLocked) return
+                    setSelectedMethodId(value)
+                    setSelectedCardId("")
+                    setSelectedFinancingId("")
+                    setHoldNewCheckout(false)
+                    setReadyCheckoutUrl(null)
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccioná un medio de pago" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {visibleMethods.map((method) => (
+                      <SelectItem key={method.id} value={method.id}>
+                        {method.name || method.code || method.id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedMethod && !payway && (
+                  <p className="text-xs text-muted-foreground">
+                    Las cuotas se eligen dentro de Mercado Pago.
+                  </p>
+                )}
+              </div>
             )}
 
-            <div className="flex flex-wrap gap-2">
+            {payway && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <Label>Tarjeta</Label>
+                  <Select
+                    value={selectedCardId || undefined}
+                    onValueChange={(value) => {
+                      setSelectedCardId(value)
+                      setHoldNewCheckout(false)
+                      setReadyCheckoutUrl(null)
+                    }}
+                    disabled={cards.length === 0}
+                  >
+                    <SelectTrigger>
+                      <SelectValue
+                        placeholder={
+                          cards.length === 0 ? "No hay tarjetas disponibles" : "Seleccioná la tarjeta"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {cards.map((card) => (
+                        <SelectItem key={card.id} value={card.id}>
+                          {card.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label>Cuotas</Label>
+                  <Select
+                    value={selectedFinancingId || undefined}
+                    onValueChange={(value) => {
+                      setSelectedFinancingId(value)
+                      setHoldNewCheckout(false)
+                      setReadyCheckoutUrl(null)
+                    }}
+                    disabled={installments.length === 0}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Seleccioná las cuotas" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {installments.map((option) => (
+                        <SelectItem key={option.id} value={option.id}>
+                          {financingLabel(option)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
+            )}
+
+            {pending && holdNewCheckout && (
+              <p className="text-xs text-muted-foreground">
+                El pago sigue pendiente con la pasarela elegida. Si el link dice que venció o que
+                no quedan intentos, creá uno nuevo. La pasarela no cambia.
+              </p>
+            )}
+            {busyPayment && (
+              <p className="text-xs text-muted-foreground">Generando el link de pago…</p>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
               <Button
                 variant="outline"
                 onClick={() => setStep("passengers")}
@@ -803,47 +1445,61 @@ export function InterAssistEmissionFlow({
               >
                 Volver a pasajeros
               </Button>
-              {!pending && (
-                <Button onClick={handleStartPayment} disabled={busyPayment} className="gap-2">
-                  {busyPayment ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Abrir cobro simulado
+              {pending && (
+                <Button variant="secondary" onClick={handleRetryConfirm} disabled={busyPayment}>
+                  Reintentar confirmación
                 </Button>
               )}
-            </div>
-
-            <div className="rounded-lg border border-border p-3 flex flex-col gap-2">
-              <p className="text-sm font-medium">Simular resultado del pago</p>
-              <p className="text-xs text-muted-foreground">
-                Equivale a `POST /payment/simulate` + confirm cuando corresponde.
-              </p>
-              <div className="flex flex-wrap gap-2">
+              {checkoutUrl && (
                 <Button
+                  variant="outline"
+                  onClick={handleResumeCheckout}
                   disabled={busyPayment}
-                  onClick={() => handleSimulate("approved")}
                   className="gap-2"
                 >
-                  Aprobado → emitir
+                  <ExternalLink className="h-4 w-4" />
+                  {readyCheckoutUrl && !pending ? "Abrir checkout" : "Continuar en la pasarela"}
                 </Button>
+              )}
+              {checkoutUrl && (
                 <Button
-                  variant="secondary"
+                  variant="outline"
+                  onClick={() => void handleCopyCheckout()}
                   disabled={busyPayment}
-                  onClick={() => handleSimulate("pending")}
+                  className="gap-2"
                 >
-                  Pendiente
+                  <Copy className="h-4 w-4" />
+                  Copiar link
                 </Button>
+              )}
+              {/* Un solo CTA con spinner: nuevo link si ya hay checkout; si no, ir a pagar. */}
+              {gatewayLocked && checkoutUrl ? (
                 <Button
-                  variant="destructive"
-                  disabled={busyPayment}
-                  onClick={() => handleSimulate("rejected")}
+                  onClick={() => void handleStartPayment({ forceNew: true })}
+                  disabled={busyPayment || !selectedMethodId}
+                  className="gap-2"
                 >
-                  Rechazado
+                  {busyPayment ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="h-4 w-4" />
+                  )}
+                  {busyPayment ? "Generando link…" : "Crear nuevo link"}
                 </Button>
-                {pending && (
-                  <Button variant="outline" disabled={busyPayment} onClick={handleConfirmPending}>
-                    Confirmar estado
-                  </Button>
-                )}
-              </div>
+              ) : (
+                <Button
+                  onClick={() => void handleStartPayment()}
+                  disabled={busyPayment || visibleMethods.length === 0 || !selectedMethodId}
+                  className="gap-2"
+                >
+                  {busyPayment ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="h-4 w-4" />
+                  )}
+                  {busyPayment ? "Generando link…" : "Ir a pagar"}
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -1022,6 +1678,8 @@ export function InterAssistEmissionFlow({
       </div>
 
       {fieldErrors.holder && <p className="text-sm text-destructive">{fieldErrors.holder}</p>}
+      {fieldErrors.email && <p className="text-sm text-destructive">{fieldErrors.email}</p>}
+      {fieldErrors.ages && <p className="text-sm text-destructive">{fieldErrors.ages}</p>}
 
       <Button
         onClick={handleSubmitPassengers}

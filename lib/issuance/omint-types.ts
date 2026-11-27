@@ -25,6 +25,7 @@ export type OmintFinancingOption = {
 export type OmintPaymentMethod = {
   id: string
   code: string
+  name: string
   requires_financing: boolean
   financing?: OmintFinancingOption[]
 }
