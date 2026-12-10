@@ -1,6 +1,6 @@
 /**
  * Tipos del flujo de emisión Universal.
- * El cobro es la pasarela simulada. Hay un solo voucher por venta.
+ * El cobro es la pasarela de Universal (`checkout_url`). Hay un solo voucher por venta.
  */
 
 import type { Sale, SaleCompanySlug } from "@/lib/issuance/sales-types"

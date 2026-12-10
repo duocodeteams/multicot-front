@@ -117,6 +117,7 @@ const COMPANY_OPTIONS = [
   { value: "universal", label: "Universal" },
   { value: "new_travel", label: "New Travel" },
   { value: "terrawind", label: "Terrawind" },
+  { value: "go_assistance", label: "GoAssistance" },
 ] as const
 
 const EMISSION_FILTERS: Array<{ value: SaleEmissionStatus | "all"; label: string }> = [
@@ -155,6 +156,9 @@ function companyLabel(slug: string): string {
   if (raw.includes("new_travel") || raw.includes("newtravel")) return "New Travel"
   if (raw.includes("omint")) return "Omint"
   if (raw.includes("terra")) return "Terrawind"
+  if (raw.includes("go_assistance") || raw.includes("goassistance") || raw === "go") {
+    return "GoAssistance"
+  }
   return slug || "—"
 }
 
@@ -308,28 +312,34 @@ export function IssuancesView({ onContinueSale }: IssuancesViewProps) {
         company.includes("newtravel") ||
         company.includes("terrawind")
 
-      // New Travel y Terrawind: voucher_url del detalle (no /voucher/pdf)
+      const detail = await getSale(sale.id)
+      const vouchers = detail.vouchers || []
+
+      // Varios vouchers: lista para bajar cada PDF (y ZIP si el back lo soporta).
+      if (vouchers.length > 1) {
+        setVoucherDialog({ saleId: sale.id, vouchers })
+        return
+      }
+
+      // New Travel y Terrawind: voucher_url público del detalle.
       if (opensPublicVoucher) {
-        const detail = await getSale(sale.id)
-        if (!detail.voucher_url) {
+        const publicUrl =
+          (vouchers[0]?.url &&
+          (vouchers[0].url.startsWith("http://") || vouchers[0].url.startsWith("https://"))
+            ? vouchers[0].url
+            : null) || detail.voucher_url
+        if (!publicUrl) {
           toast.error("Voucher no disponible", {
             description: "Esta venta todavía no tiene voucher_url.",
           })
           return
         }
-        window.open(detail.voucher_url, "_blank", "noopener,noreferrer")
+        window.open(publicUrl, "_blank", "noopener,noreferrer")
         return
       }
 
-      const companyIsInter = company.includes("inter")
-      if (companyIsInter) {
-        const detail = await getSale(sale.id)
-        const vouchers = detail.vouchers || []
-        if (vouchers.length > 0) {
-          setVoucherDialog({ saleId: sale.id, vouchers })
-          return
-        }
-        await downloadVoucherPdf(sale.id, "es")
+      if (vouchers.length === 1) {
+        setVoucherDialog({ saleId: sale.id, vouchers })
         return
       }
 

@@ -12,13 +12,13 @@ function getApiErrorMessage(err: unknown): string {
 
 /**
  * Catálogo país/provincia para el formulario de pasajeros.
- * Cambia el prefijo de API según company (omint | inter_assist | new_travel | terrawind).
+ * Cambia el prefijo de API según company (omint | inter_assist | new_travel | terrawind | go_assistance).
  *
  * Terrawind no tiene provincias. El titular igual manda province_id: países de
  * residencia y provincias salen del catálogo que ya usa New Travel (Georef en AR).
  * Los destinos SETW siguen en GET /v1/sales/terrawind/countries.
  *
- * Universal no publica catálogo. La dirección queda en nuestra venta: países y
+ * Universal y GoAssistance no publican catálogo de residencia. Países y
  * provincias salen del catálogo de Inter Assist (cca2 + Georef en AR).
  */
 export function useSaleLocationCatalog(
@@ -32,7 +32,7 @@ export function useSaleLocationCatalog(
   const residenceCompany: SaleCompanySlug =
     company === "terrawind"
       ? "new_travel"
-      : company === "universal"
+      : company === "universal" || company === "go_assistance"
         ? "inter_assist"
         : company
 
@@ -90,11 +90,13 @@ export function useSaleLocationCatalog(
   }, [residenceCompany, countryId])
 
   // Omint siempre exige provincia. Terrawind también: el titular manda province_id
-  // (catálogo AR de New Travel). IA/New Travel solo si AR o el catálogo trae items.
+  // (catálogo AR de New Travel). GO exige provincia en el titular (Georef local).
+  // IA/New Travel solo si AR o el catálogo trae items.
   const provinceRequired =
     company === "omint" ||
     company === "terrawind" ||
     company === "universal" ||
+    company === "go_assistance" ||
     countryId === "AR" ||
     provinces.length > 0
 

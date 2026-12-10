@@ -26,6 +26,7 @@ import { InterAssistEmissionFlow } from "@/components/issuance/inter-assist-emis
 import { NewTravelEmissionFlow } from "@/components/issuance/new-travel-emission-flow"
 import { TerrawindEmissionFlow } from "@/components/issuance/terrawind-emission-flow"
 import { UniversalEmissionFlow } from "@/components/issuance/universal-emission-flow"
+import { GoAssistanceEmissionFlow } from "@/components/issuance/go-assistance-emission-flow"
 import type { Plan } from "@/components/quotation-results"
 import { createQuote, getSale } from "@/lib/services"
 import { mapQuotationDataToApi } from "@/lib/services/quotes.mapper"
@@ -60,6 +61,12 @@ import {
   isUniversalCompany,
   resolveUniversalQuoteId,
 } from "@/lib/issuance/universal-session"
+import {
+  clearGoAssistanceSaleContext,
+  getGoAssistanceSaleContext,
+  isGoAssistanceCompany,
+  resolveGoAssistanceQuoteId,
+} from "@/lib/issuance/go-assistance-session"
 import {
   clearCurrentUserOpenSales,
   getOpenSaleBySaleId,
@@ -99,6 +106,9 @@ function quoteIdForPlan(plan: SelectedPlan, company: ResumeCompany): string {
   if (company === "universal" || isUniversalCompany(plan.empresaCotizacion)) {
     return resolveUniversalQuoteId(plan)
   }
+  if (company === "go_assistance" || isGoAssistanceCompany(plan.empresaCotizacion)) {
+    return resolveGoAssistanceQuoteId(plan)
+  }
   return String(plan.id)
 }
 
@@ -124,6 +134,7 @@ export function DashboardView() {
     clearNewTravelSaleContext()
     clearTerrawindSaleContext()
     clearUniversalSaleContext()
+    clearGoAssistanceSaleContext()
     setResumeSaleId(null)
     setPaymentReturn(null)
     setResumeCompany(null)
@@ -142,6 +153,7 @@ export function DashboardView() {
     clearNewTravelSaleContext()
     clearTerrawindSaleContext()
     clearUniversalSaleContext()
+    clearGoAssistanceSaleContext()
   }, [])
 
   // Solo retomar por return URL (?sale_id=&payment=), no por localStorage al entrar al dashboard.
@@ -160,6 +172,7 @@ export function DashboardView() {
     const newTravelCtx = getNewTravelSaleContext()
     const terrawindCtx = getTerrawindSaleContext()
     const universalCtx = getUniversalSaleContext()
+    const goCtx = getGoAssistanceSaleContext()
     const stored = getOpenSaleBySaleId(saleIdFromUrl)
 
     if (omintCtx?.saleId === saleIdFromUrl && omintCtx.plan && omintCtx.quotationData) {
@@ -202,6 +215,14 @@ export function DashboardView() {
       return
     }
 
+    if (goCtx?.saleId === saleIdFromUrl && goCtx.plan && goCtx.quotationData) {
+      setSelectedPlan(goCtx.plan)
+      setQuotationData(goCtx.quotationData)
+      setResumeCompany("go_assistance")
+      setView("emission")
+      return
+    }
+
     if (stored?.saleId === saleIdFromUrl && stored.plan && stored.quotationData) {
       setSelectedPlan(stored.plan)
       setQuotationData(stored.quotationData)
@@ -219,6 +240,8 @@ export function DashboardView() {
           setResumeCompany("new_travel")
         } else if (company.includes("terrawind") || company.includes("terra")) {
           setResumeCompany("terrawind")
+        } else if (company.includes("go_assistance") || company.includes("goassistance") || company === "go") {
+          setResumeCompany("go_assistance")
         } else if (company.includes("omint")) setResumeCompany("omint")
         else setResumeCompany(null)
         setView("emission")
@@ -266,11 +289,13 @@ export function DashboardView() {
         ? "inter_assist"
         : isNewTravelCompany(plan.empresaCotizacion)
           ? "new_travel"
-      : isTerrawindCompany(plan.empresaCotizacion)
-        ? "terrawind"
-        : isUniversalCompany(plan.empresaCotizacion)
-          ? "universal"
-          : null
+          : isTerrawindCompany(plan.empresaCotizacion)
+            ? "terrawind"
+            : isUniversalCompany(plan.empresaCotizacion)
+              ? "universal"
+              : isGoAssistanceCompany(plan.empresaCotizacion)
+                ? "go_assistance"
+                : null
 
     if (company === "inter_assist") {
       console.log("[Inter Assist] plan seleccionado", {
@@ -407,7 +432,9 @@ export function DashboardView() {
                           ? "terrawind"
                           : isUniversalCompany(selectedPlan!.empresaCotizacion)
                             ? "universal"
-                            : null)
+                            : isGoAssistanceCompany(selectedPlan!.empresaCotizacion)
+                              ? "go_assistance"
+                              : null)
               )}
               initialSaleId={resumeSaleId}
               paymentReturn={paymentReturn}
@@ -473,11 +500,27 @@ export function DashboardView() {
               />
             </div>
           )}
+          {showResumeOnlyEmission && resumeCompany === "go_assistance" && (
+            <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">
+                  Retomar emisión GoAssistance
+                </h2>
+                <p className="text-xs text-muted-foreground">Venta {resumeSaleId}</p>
+              </div>
+              <GoAssistanceEmissionFlow
+                initialSaleId={resumeSaleId}
+                paymentReturn={paymentReturn}
+                onBack={handleBack}
+              />
+            </div>
+          )}
           {showResumeOnlyEmission &&
             resumeCompany !== "inter_assist" &&
             resumeCompany !== "new_travel" &&
             resumeCompany !== "terrawind" &&
-            resumeCompany !== "universal" && (
+            resumeCompany !== "universal" &&
+            resumeCompany !== "go_assistance" && (
             <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
               <div>
                 <h2 className="text-lg font-semibold text-foreground">Retomar emisión Omint</h2>

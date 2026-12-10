@@ -29,6 +29,7 @@ import type {
   NewTravelSale,
 } from "../issuance/new-travel-types"
 import type { CreateTerrawindSaleRequest } from "../issuance/terrawind-types"
+import type { CreateGoAssistanceSaleRequest } from "../issuance/go-assistance-types"
 import type {
   ConfirmSalePaymentResponse,
   CreateSalePaymentRequest,
@@ -57,6 +58,7 @@ export type CreateSaleRequest =
   | CreateUniversalSaleRequest
   | CreateNewTravelSaleRequest
   | CreateTerrawindSaleRequest
+  | CreateGoAssistanceSaleRequest
 
 function getErrorStatus(err: unknown): number | undefined {
   if (err && typeof err === "object" && "status" in err) {
@@ -211,6 +213,12 @@ export async function createTerrawindSale(
   return createSale(data)
 }
 
+export async function createGoAssistanceSale(
+  data: CreateGoAssistanceSaleRequest
+): Promise<Sale> {
+  return createSale(data)
+}
+
 export async function getSale(saleId: string | number): Promise<Sale> {
   const response = await apiClient.get<Sale>(`/v1/sales/${saleId}`)
   return response.data
@@ -309,7 +317,8 @@ function catalogPrefix(company: SaleCompanySlug): SaleCompanySlug {
   if (
     company === "inter_assist" ||
     company === "new_travel" ||
-    company === "terrawind"
+    company === "terrawind" ||
+    company === "go_assistance"
   ) {
     return company
   }
@@ -329,12 +338,14 @@ function unwrapCatalog(
  * Inter Assist → /v1/sales/inter_assist/countries
  * New Travel → /v1/sales/new_travel/countries
  * Terrawind → /v1/sales/terrawind/countries (destinos SETW, opcional)
+ * GoAssistance → reusa Inter Assist (Georef AR); GO no publica países remotos.
  */
 export async function getSaleCountries(
   company: SaleCompanySlug = "omint"
 ): Promise<SaleCatalogItem[]> {
+  const prefix = company === "go_assistance" ? "inter_assist" : catalogPrefix(company)
   const response = await apiClient.get<SaleCatalogItem[] | { items: SaleCatalogItem[] }>(
-    `/v1/sales/${catalogPrefix(company)}/countries`
+    `/v1/sales/${prefix}/countries`
   )
   return unwrapCatalog(response.data)
 }
@@ -360,14 +371,35 @@ export async function getSaleDocumentTypes(
  * Provincias del país.
  * Inter Assist y New Travel solo tienen datos para AR; otros → items: [].
  * Terrawind no publica provincias: se reutiliza el catálogo de New Travel (AR).
+ * GoAssistance no usa IDs remotos: se reutiliza el catálogo de Inter Assist (Georef AR).
  */
 export async function getSaleProvinces(
   countryId: string,
   company: SaleCompanySlug = "omint"
 ): Promise<SaleCatalogItem[]> {
-  const prefix = company === "terrawind" ? "new_travel" : catalogPrefix(company)
+  const prefix =
+    company === "terrawind"
+      ? "new_travel"
+      : company === "go_assistance"
+        ? "inter_assist"
+        : catalogPrefix(company)
   const response = await apiClient.get<SaleCatalogItem[] | { items: SaleCatalogItem[] }>(
     `/v1/sales/${prefix}/countries/${countryId}/provinces`
+  )
+  return unwrapCatalog(response.data)
+}
+
+/**
+ * Situaciones fiscales GoAssistance (SitFiscales de la cotización).
+ * GET /v1/sales/go_assistance/fiscal-conditions?sale_id=
+ * También vienen en GET /v1/sales/{id} → fiscal_conditions.
+ */
+export async function getSaleFiscalConditions(
+  saleId: string | number
+): Promise<SaleCatalogItem[]> {
+  const response = await apiClient.get<SaleCatalogItem[] | { items: SaleCatalogItem[] }>(
+    `/v1/sales/go_assistance/fiscal-conditions`,
+    { params: { sale_id: saleId } }
   )
   return unwrapCatalog(response.data)
 }
@@ -405,16 +437,21 @@ export async function createSalePayment(
 }
 
 export async function confirmSalePayment(
-  saleId: string | number
+  saleId: string | number,
+  options?: { encryptedUrl?: string | null }
 ): Promise<ConfirmSalePaymentResponse | ConfirmOmintPaymentResponse> {
+  // GO: el verify necesita `encrypted_url` en el body (cipher de ?url= o la href entera).
+  // Sin body, el pago queda siempre pending. Otras compañías confirman con POST vacío.
+  const encrypted = options?.encryptedUrl?.trim()
   const response = await apiClient.post<ConfirmSalePaymentResponse>(
-    `/v1/sales/${saleId}/payment/confirm`
+    `/v1/sales/${saleId}/payment/confirm`,
+    encrypted ? { encrypted_url: encrypted } : undefined
   )
   return response.data
 }
 
 /**
- * Pasarela simulada (Universal). Mueve el pago a pending, approved o rejected.
+ * Pasarela simulada (legacy). Universal responde 400: usa POST /payment + checkout_url.
  * Hay que haber abierto el cobro antes con POST /payment.
  */
 export async function simulateSalePayment(

@@ -84,6 +84,9 @@ function companyLabel(company: string | null | undefined): string {
   if (raw.includes("inter")) return "Inter Assist"
   if (raw.includes("new_travel") || raw.includes("newtravel")) return "New Travel"
   if (raw.includes("terrawind") || raw.includes("terra")) return "Terrawind"
+  if (raw.includes("go_assistance") || raw.includes("goassistance") || raw === "go") {
+    return "GoAssistance"
+  }
   if (raw.includes("omint")) return "Omint"
   return company || "—"
 }
@@ -96,6 +99,9 @@ function resolveCompany(sale: Sale): SaleCompanySlug | null {
   if (raw.includes("inter")) return "inter_assist"
   if (raw.includes("new_travel") || raw.includes("newtravel")) return "new_travel"
   if (raw.includes("terrawind") || raw.includes("terra")) return "terrawind"
+  if (raw.includes("go_assistance") || raw.includes("goassistance") || raw === "go") {
+    return "go_assistance"
+  }
   if (raw.includes("omint")) return "omint"
   return null
 }
@@ -242,20 +248,27 @@ export function SaleDetailView({ saleId, onBack, onContinue }: SaleDetailViewPro
 
   const handleOpenVoucher = async () => {
     if (!sale) return
+    const vouchers = sale.vouchers || []
+
+    // Varios vouchers (o uno con metadata de viajero): mostrar la lista.
+    if (vouchers.length > 1 || (isInterAssistSale(sale) && vouchers.length > 0)) {
+      setVoucherDialog({ saleId: String(sale.id), vouchers })
+      return
+    }
+
     if (isPublicVoucherSale(sale)) {
-      if (!sale.voucher_url) {
+      const publicUrl =
+        (vouchers[0]?.url &&
+        (vouchers[0].url.startsWith("http://") || vouchers[0].url.startsWith("https://"))
+          ? vouchers[0].url
+          : null) || sale.voucher_url
+      if (!publicUrl) {
         toast.error("Voucher no disponible", {
           description: "Esta venta todavía no tiene voucher.",
         })
         return
       }
-      window.open(sale.voucher_url, "_blank", "noopener,noreferrer")
-      return
-    }
-
-    const vouchers = sale.vouchers || []
-    if (isInterAssistSale(sale) && vouchers.length > 0) {
-      setVoucherDialog({ saleId: String(sale.id), vouchers })
+      window.open(publicUrl, "_blank", "noopener,noreferrer")
       return
     }
 
@@ -314,7 +327,9 @@ export function SaleDetailView({ saleId, onBack, onContinue }: SaleDetailViewPro
                 ) : (
                   <FileText className="h-3.5 w-3.5" />
                 )}
-                Ver voucher
+                {(sale.vouchers?.length || 0) > 1
+                  ? `Ver vouchers (${sale.vouchers!.length})`
+                  : "Ver voucher"}
               </Button>
             )}
             {showContinue && (
@@ -456,9 +471,32 @@ export function SaleDetailView({ saleId, onBack, onContinue }: SaleDetailViewPro
                 label="Vendedor"
                 value={sale.seller_id != null ? `#${sale.seller_id}` : null}
               />
-              <DetailRow label="Voucher" value={sale.voucher_number || null} />
+              <DetailRow
+                label="Voucher"
+                value={
+                  (sale.vouchers?.length || 0) > 1
+                    ? `${sale.vouchers!.length} vouchers`
+                    : sale.voucher_number || null
+                }
+              />
             </CardContent>
           </Card>
+
+          {(sale.vouchers?.length || 0) > 1 && (
+            <Card className="border-border">
+              <CardHeader className="pb-2 pt-4">
+                <CardTitle className="text-sm">
+                  Vouchers ({sale.vouchers!.length})
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Un PDF por pasajero. Podés abrirlos uno por uno o bajar el ZIP.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <InterAssistVouchersList saleId={sale.id} vouchers={sale.vouchers!} />
+              </CardContent>
+            </Card>
+          )}
 
           {sale.passengers && sale.passengers.length > 0 && (
             <Card className="border-border">

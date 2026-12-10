@@ -2,12 +2,20 @@
 
 /**
  * Emisión Universal.
- * Orden: venta con el lead cotizado → pasajeros → pasarela simulada → confirm → un voucher.
- * El PDF se pide con el JWT y se abre como blob.
+ * Orden: venta con el lead cotizado → pasajeros → POST payment (checkout_url) → confirm → un voucher.
+ * El PDF se pide con el JWT y se abre como blob. No usar payment/simulate (400).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { AlertCircle, ArrowRight, CheckCircle2, ExternalLink, Loader2 } from "lucide-react"
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Loader2,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -38,8 +46,8 @@ import type {
   SaleDocumentType,
   SaleEmergencyContact,
   SalePassenger,
+  SalePaymentMethod,
   SalePaymentReturnStatus,
-  SimulatePaymentResult,
 } from "@/lib/issuance/sales-types"
 import { getApiErrorStatus } from "@/lib/api"
 import {
@@ -50,9 +58,9 @@ import {
   openOrResumeSale,
   openSaleVoucherPdf,
   postSalePassengers,
-  simulateSalePayment,
 } from "@/lib/services"
 import { clearOpenSaleBySaleId, persistOpenSale } from "@/lib/issuance/sale-persistence"
+import { copyCheckoutUrl } from "@/lib/issuance/copy-checkout-url"
 import { useSaleLocationCatalog } from "@/hooks/use-sale-location-catalog"
 import { SaleLocationSelects } from "@/components/issuance/sale-location-selects"
 
@@ -256,10 +264,29 @@ export function UniversalEmissionFlow({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submittingPassengers, setSubmittingPassengers] = useState(false)
   const [busyPayment, setBusyPayment] = useState(false)
+  const [paymentMethods, setPaymentMethods] = useState<SalePaymentMethod[]>([])
+  const [selectedMethodId, setSelectedMethodId] = useState("")
   const [confirmResult, setConfirmResult] = useState<ConfirmSalePaymentResponse | null>(null)
   const [openingVoucher, setOpeningVoucher] = useState(false)
   const [voucherLang, setVoucherLang] = useState<UniversalVoucherLang>("es")
   const payingRef = useRef(false)
+
+  const selectedMethod =
+    paymentMethods.find((method) => method.id === selectedMethodId) || paymentMethods[0] || null
+
+  const resolvePaymentMethodId = useCallback(
+    (methods: SalePaymentMethod[], preferred?: string | null) => {
+      if (preferred && methods.some((method) => method.id === preferred)) return preferred
+      const universal = methods.find(
+        (method) =>
+          method.id === "universal" ||
+          method.code?.toLowerCase() === "universal" ||
+          method.name?.toLowerCase().includes("universal")
+      )
+      return universal?.id || methods[0]?.id || "universal"
+    },
+    []
+  )
 
   const fallbackAges = (quotationData?.edades ?? [])
     .map((age) => Number(age))
@@ -269,6 +296,12 @@ export function UniversalEmissionFlow({
   const applySale = useCallback(
     (next: Sale) => {
       setSale(next)
+      if (next.payment_methods?.length) {
+        setPaymentMethods(next.payment_methods)
+        setSelectedMethodId((current) =>
+          resolvePaymentMethodId(next.payment_methods || [], current)
+        )
+      }
       const parsedAmount = Number(next.amount)
       onSaleAmountChange?.(Number.isFinite(parsedAmount) ? parsedAmount : null, next.currency)
       if (!plan || !quotationData) return
@@ -296,7 +329,7 @@ export function UniversalEmissionFlow({
         quotationData,
       })
     },
-    [onSaleAmountChange, plan, quotationData]
+    [onSaleAmountChange, plan, quotationData, resolvePaymentMethodId]
   )
 
   const resolveStepFromSale = useCallback((next: Sale) => {
@@ -449,7 +482,8 @@ export function UniversalEmissionFlow({
         setErrorMessage(null)
         setStep("payment")
         toast.message("El pago sigue pendiente", {
-          description: "Universal todavía no emite el voucher. Podés simular otro resultado.",
+          description:
+            "Universal todavía no confirmó el cobro. Si el link venció, generá uno nuevo.",
         })
       })
       .catch(async (err: unknown) => {
@@ -460,11 +494,12 @@ export function UniversalEmissionFlow({
             const refreshed = await getSale(saleId)
             if (!cancelled) applySale(refreshed)
           } catch {
-            /* el simulate ya dejó el pago rechazado */
+            /* seguimos con el mensaje del 409 */
           }
           if (cancelled) return
           setErrorMessage(
-            message || "El pago fue rechazado. La venta no se emitió. Podés simular otro resultado."
+            message ||
+              "El pago no se inició o no se puede confirmar todavía. Abrí el checkout de Universal e intentá de nuevo."
           )
           setStep("payment")
           return
@@ -601,11 +636,16 @@ export function UniversalEmissionFlow({
         passengers: payloadPassengers,
       })
       const refreshed = await getSale(sale.id)
+      const methods =
+        passengersResult.payment_methods || refreshed.payment_methods || paymentMethods
+      setPaymentMethods(methods)
+      setSelectedMethodId(resolvePaymentMethodId(methods, selectedMethodId))
       applySale({
         ...refreshed,
         emission_status: passengersResult.emission_status || refreshed.emission_status,
         passengers: passengersResult.passengers || refreshed.passengers,
         emergency_contact: passengersResult.emergency_contact || refreshed.emergency_contact,
+        payment_methods: methods,
       })
       setStep("payment")
       toast.success("Pasajeros guardados")
@@ -618,29 +658,79 @@ export function UniversalEmissionFlow({
     }
   }
 
-  const handleSimulate = async (result: SimulatePaymentResult) => {
+  const openCheckoutInNewWindow = (url: string) => {
+    const win = window.open(url, "_blank", "noopener,noreferrer")
+    if (!win) {
+      toast.error("No se pudo abrir el checkout", {
+        description: "Permití ventanas emergentes para este sitio e intentá de nuevo.",
+      })
+      return false
+    }
+    toast.message("Checkout abierto", {
+      description:
+        "El pasajero paga en la pantalla de Universal. Cuando vuelva, confirmá el pago acá.",
+    })
+    return true
+  }
+
+  const handleCopyCheckout = async () => {
+    const url = sale?.checkout_url
+    if (!url) {
+      toast.error("Todavía no hay link de pago para copiar")
+      return
+    }
+    const ok = await copyCheckoutUrl(url)
+    if (ok) toast.success("Link de pago copiado")
+    else toast.error("No se pudo copiar el link")
+  }
+
+  const handleStartPayment = async (options?: { forceNew?: boolean }) => {
     if (!sale?.id || payingRef.current) return
+    const methodId = selectedMethodId || resolvePaymentMethodId(paymentMethods)
+    if (!methodId) {
+      toast.error("No hay medio de pago Universal disponible")
+      return
+    }
+
     payingRef.current = true
     setBusyPayment(true)
     setErrorMessage(null)
     try {
+      if (
+        !options?.forceNew &&
+        sale.checkout_url &&
+        sale.payment_status === "pending"
+      ) {
+        openCheckoutInNewWindow(sale.checkout_url)
+        return
+      }
+
       const urls = buildSalePaymentReturnUrls(sale.id)
-      await createSalePayment(sale.id, {
-        payment_method_id: "simulated",
+      const result = await createSalePayment(sale.id, {
+        payment_method_id: methodId,
         ...urls,
       })
-      await simulateSalePayment(sale.id, result)
       const refreshed = await getSale(sale.id)
-      applySale(refreshed)
-      setStep("confirming")
+      applySale({
+        ...refreshed,
+        checkout_url: result.checkout_url || refreshed.checkout_url,
+        payment_status: refreshed.payment_status || "pending",
+      })
+      openCheckoutInNewWindow(result.checkout_url)
     } catch (err) {
       const message = getApiErrorMessage(err)
       setErrorMessage(message)
-      toast.error("No se pudo simular el pago", { description: message })
+      toast.error("No se pudo abrir el pago", { description: message })
     } finally {
       payingRef.current = false
       setBusyPayment(false)
     }
+  }
+
+  const handleRetryConfirm = () => {
+    if (!sale?.id) return
+    setErrorMessage(null)
+    setStep("confirming")
   }
 
   const handleOpenVoucher = async () => {
@@ -671,8 +761,10 @@ export function UniversalEmissionFlow({
   }
 
   if (step === "error") {
-    const canRetry =
-      sale?.emission_status === "emission_failed" || sale?.payment_status === "approved"
+    const canRetryConfirm =
+      sale?.emission_status === "emission_failed" ||
+      sale?.payment_status === "approved" ||
+      sale?.payment_status === "pending"
     return (
       <Card className="border-destructive/40">
         <CardHeader>
@@ -684,8 +776,8 @@ export function UniversalEmissionFlow({
         <CardContent className="flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">{errorMessage}</p>
           <div className="flex flex-wrap gap-2">
-            {canRetry && sale?.id && (
-              <Button onClick={() => setStep("confirming")} className="w-fit">
+            {canRetryConfirm && sale?.id && (
+              <Button onClick={() => void handleRetryConfirm()} className="w-fit">
                 Reintentar confirmación
               </Button>
             )}
@@ -764,57 +856,154 @@ export function UniversalEmissionFlow({
   }
 
   if (step === "payment") {
-    const rejected = sale?.payment_status === "rejected" || Boolean(errorMessage)
+    const pending = sale?.payment_status === "pending"
+    const hasCheckout = Boolean(sale?.checkout_url)
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Pasarela simulada</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2 text-sm">
+      <div className="flex flex-col gap-4">
+        {errorMessage && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {errorMessage}
+          </div>
+        )}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <CreditCard className="h-4 w-4 text-primary" />
+              Pasarela Universal
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Se abre el link de Universal en otra pestaña. El pasajero paga ahí. Cuando vuelva,
+              usá “Ya pagué — confirmar”. Si el link venció, creá uno nuevo.
+            </p>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
             {sale && (
-              <>
-                <Badge variant="outline">
-                  {EMISSION_STATUS_LABELS[String(sale.emission_status)] || sale.emission_status}
-                </Badge>
-                <Badge variant="outline">
-                  {PAYMENT_STATUS_LABELS[String(sale.payment_status)] || sale.payment_status}
-                </Badge>
-                <span className="font-semibold tabular-nums">
+              <div className="rounded-lg border border-primary/15 bg-primary/8 p-3">
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+                  <Badge variant="outline">
+                    {EMISSION_STATUS_LABELS[String(sale.emission_status)] || sale.emission_status}
+                  </Badge>
+                  <Badge variant="outline">
+                    {PAYMENT_STATUS_LABELS[String(sale.payment_status)] || sale.payment_status}
+                  </Badge>
+                </div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Importe Universal
+                </p>
+                <p className="text-2xl font-bold">
                   {formatAmount(sale.amount, sale.currency)}
-                </span>
-              </>
+                </p>
+              </div>
             )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Elegí el resultado del cobro. Universal emite el voucher recién cuando el pago queda
-            aprobado. Si queda pendiente, la venta sigue abierta.
-          </p>
-          {(rejected || errorMessage) && errorMessage && (
-            <p className="text-sm text-destructive">{errorMessage}</p>
-          )}
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <Button disabled={busyPayment} onClick={() => void handleSimulate("approved")} className="gap-2">
-              {busyPayment ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-              Aprobar pago
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busyPayment}
-              onClick={() => void handleSimulate("pending")}
-            >
-              Dejar pendiente
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busyPayment}
-              onClick={() => void handleSimulate("rejected")}
-            >
-              Rechazar pago
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+
+            {paymentMethods.length > 1 && (
+              <div className="flex flex-col gap-2">
+                <Label>Medio de pago</Label>
+                <Select value={selectedMethodId} onValueChange={setSelectedMethodId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccioná un medio de pago" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {paymentMethods.map((method) => (
+                      <SelectItem key={method.id} value={method.id}>
+                        {method.name || method.code || method.id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {paymentMethods.length === 1 && selectedMethod && (
+              <p className="text-sm text-muted-foreground">
+                Medio:{" "}
+                <span className="font-medium text-foreground">
+                  {selectedMethod.name || selectedMethod.code || selectedMethod.id}
+                </span>
+              </p>
+            )}
+
+            {hasCheckout && pending && (
+              <p className="text-xs text-muted-foreground">
+                Ya hay un checkout pendiente. Se reabre el mismo link; si venció, usá “Crear nuevo
+                link”.
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                variant="outline"
+                onClick={() => setStep("passengers")}
+                disabled={busyPayment}
+              >
+                Volver a pasajeros
+              </Button>
+              {hasCheckout && pending ? (
+                <>
+                  <Button
+                    onClick={() => void handleStartPayment()}
+                    disabled={busyPayment}
+                    className="gap-2"
+                  >
+                    {busyPayment ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ExternalLink className="h-4 w-4" />
+                    )}
+                    Abrir checkout
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => void handleStartPayment({ forceNew: true })}
+                    disabled={busyPayment}
+                    className="gap-2"
+                  >
+                    {busyPayment ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ExternalLink className="h-4 w-4" />
+                    )}
+                    Crear nuevo link
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={() => void handleStartPayment({ forceNew: true })}
+                  disabled={busyPayment}
+                  className="gap-2"
+                >
+                  {busyPayment ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="h-4 w-4" />
+                  )}
+                  {busyPayment ? "Generando link…" : "Ir a pagar"}
+                </Button>
+              )}
+              {hasCheckout && (
+                <Button
+                  variant="outline"
+                  onClick={() => void handleCopyCheckout()}
+                  disabled={busyPayment}
+                  className="gap-2"
+                >
+                  <Copy className="h-4 w-4" />
+                  Copiar link
+                </Button>
+              )}
+              {pending && (
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleRetryConfirm()}
+                  disabled={busyPayment}
+                >
+                  Ya pagué — confirmar
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     )
   }
 

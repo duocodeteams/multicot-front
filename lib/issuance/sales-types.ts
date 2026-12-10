@@ -69,6 +69,8 @@ export type SalePassengersPayload = {
   receive_promotions: boolean
   emergency_contact: SaleEmergencyContact
   passengers: SalePassenger[]
+  /** GoAssistance: id del catálogo SitFiscales (obligatorio). */
+  situacion_fiscal_id?: string
 }
 
 export type SalePassengersResponse = {
@@ -77,6 +79,8 @@ export type SalePassengersResponse = {
   emergency_contact?: SaleEmergencyContact
   passengers?: SalePassenger[]
   payment_methods: SalePaymentMethod[]
+  /** GoAssistance: situaciones fiscales de la cotización. */
+  fiscal_conditions?: SaleCatalogItem[]
 }
 
 /** Inter Assist: voucher individual (confirm / GET sale). */
@@ -149,6 +153,8 @@ export type Sale = {
   net_amount?: number | string | null
   base_amount?: number | string | null
   created_at?: string
+  /** GoAssistance: catálogo SitFiscales para el selector del form. */
+  fiscal_conditions?: SaleCatalogItem[]
 }
 
 /** Ítem del listado admin (sin pasajeros ni detalle completo). */
@@ -239,6 +245,7 @@ export type SaleCompanySlug =
   | "universal"
   | "new_travel"
   | "terrawind"
+  | "go_assistance"
 
 /** Slugs conocidos en el listado admin GET /v1/sales. */
 export type SaleListCompanySlug =
@@ -247,8 +254,9 @@ export type SaleListCompanySlug =
   | "universal"
   | "terrawind"
   | "new_travel"
+  | "go_assistance"
 
-/** Resultado de la pasarela simulada (Inter Assist legacy / Universal). */
+/** Resultado de la pasarela simulada (legacy; Universal no la usa). */
 export type SimulatePaymentResult = "pending" | "approved" | "rejected"
 
 /** Ítem de catálogo país/provincia (Omint o Inter Assist). */

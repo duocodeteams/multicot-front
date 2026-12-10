@@ -102,11 +102,16 @@ export default function PagoPage() {
   const [openingVoucher, setOpeningVoucher] = useState(false)
   const [openingZip, setOpeningZip] = useState(false)
 
+  const [encryptedUrl, setEncryptedUrl] = useState<string | null>(null)
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const payment = params.get("payment")
     const id = params.get("sale_id")
+    // GoAssistance: referencia cifrada del procesador (`url` o `encrypted_url`).
+    const cipher = params.get("url") || params.get("encrypted_url")
     setSaleId(id)
+    setEncryptedUrl(cipher && cipher.trim() ? cipher.trim() : null)
     setStatus(
       payment === "ok" || payment === "error" || payment === "pending" ? payment : "unknown"
     )
@@ -129,7 +134,7 @@ export default function PagoPage() {
     }
 
     let cancelled = false
-    confirmSalePayment(saleId)
+    confirmSalePayment(saleId, { encryptedUrl })
       .then(async (result) => {
         if (cancelled) return
         // Si el confirm trae pocos vouchers, completar con GET /sales/{id}.
@@ -167,7 +172,7 @@ export default function PagoPage() {
     return () => {
       cancelled = true
     }
-  }, [ready, saleId, hasSession, status])
+  }, [ready, saleId, hasSession, status, encryptedUrl])
 
   const viewStatus: PaymentViewStatus = rejected
     ? "error"

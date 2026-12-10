@@ -19,7 +19,12 @@ type Props = {
   lang?: string
 }
 
-/** Lista vouchers Inter Assist (nombre/DNI) + Ver / ZIP. */
+function isPublicVoucherUrl(url: string | null | undefined): boolean {
+  const value = String(url || "").trim().toLowerCase()
+  return value.startsWith("http://") || value.startsWith("https://")
+}
+
+/** Lista vouchers (nombre/DNI) + Ver PDF / ZIP. */
 export function InterAssistVouchersList({
   saleId,
   vouchers,
@@ -28,10 +33,16 @@ export function InterAssistVouchersList({
   const [busyId, setBusyId] = useState<number | "zip" | null>(null)
   if (!vouchers.length) return null
 
-  const openOne = async (voucherId: number) => {
-    setBusyId(voucherId)
+  const canZip = vouchers.length > 1 && vouchers.some((item) => !isPublicVoucherUrl(item.url))
+
+  const openOne = async (item: SaleVoucherItem) => {
+    setBusyId(item.id)
     try {
-      await openSaleVoucherPdf(saleId, lang, voucherId)
+      if (isPublicVoucherUrl(item.url)) {
+        window.open(String(item.url).trim(), "_blank", "noopener,noreferrer")
+        return
+      }
+      await openSaleVoucherPdf(saleId, lang, item.id)
     } catch (err) {
       const message = err instanceof Error ? err.message : "No se pudo abrir el voucher"
       toast.error("Error al abrir voucher", { description: message })
@@ -63,7 +74,7 @@ export function InterAssistVouchersList({
 
           return (
             <li
-              key={item.id}
+              key={`${item.id}-${item.number}`}
               className="flex items-center justify-between gap-3 px-3 py-2.5 bg-card"
             >
               <div className="min-w-0">
@@ -80,7 +91,7 @@ export function InterAssistVouchersList({
                 size="sm"
                 className="h-8 px-2.5 gap-1.5 shrink-0"
                 disabled={busyId != null}
-                onClick={() => void openOne(item.id)}
+                onClick={() => void openOne(item)}
               >
                 {busyId === item.id ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -93,7 +104,7 @@ export function InterAssistVouchersList({
           )
         })}
       </ul>
-      {vouchers.length > 1 && (
+      {canZip && (
         <Button
           type="button"
           variant="secondary"

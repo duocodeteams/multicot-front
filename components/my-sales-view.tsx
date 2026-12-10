@@ -76,6 +76,7 @@ const COMPANY_OPTIONS = [
   { value: "universal", label: "Universal" },
   { value: "new_travel", label: "New Travel" },
   { value: "terrawind", label: "Terrawind" },
+  { value: "go_assistance", label: "GoAssistance" },
 ] as const
 
 const EMISSION_FILTERS: Array<{ value: SaleEmissionStatus | "all"; label: string }> = [
@@ -107,6 +108,9 @@ function companyLabel(slug: string): string {
   if (raw.includes("new_travel") || raw.includes("newtravel")) return "New Travel"
   if (raw.includes("omint")) return "Omint"
   if (raw.includes("terra")) return "Terrawind"
+  if (raw.includes("go_assistance") || raw.includes("goassistance") || raw === "go") {
+    return "GoAssistance"
+  }
   return slug || "—"
 }
 

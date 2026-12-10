@@ -269,7 +269,7 @@ function generatePlansFromBackend(backendResponse: any, days: number): Plan[] | 
           : undefined
 
       return {
-        // Omint: `id` = quotationId|productId (POST /v1/sales quote_id).
+        // Omint / GoAssistance: `id` = token|productId (POST /v1/sales quote_id).
         // Inter Assist / New Travel: quote_id = `plan_id` (también en planId).
         id: planData.id ?? planData.plan_id,
         planId: planData.plan_id,

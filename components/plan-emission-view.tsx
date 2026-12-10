@@ -9,6 +9,7 @@ import { OmintEmissionFlow } from "@/components/issuance/omint-emission-flow"
 import { InterAssistEmissionFlow } from "@/components/issuance/inter-assist-emission-flow"
 import { NewTravelEmissionFlow } from "@/components/issuance/new-travel-emission-flow"
 import { TerrawindEmissionFlow } from "@/components/issuance/terrawind-emission-flow"
+import { GoAssistanceEmissionFlow } from "@/components/issuance/go-assistance-emission-flow"
 import { PlanSummarySidebar } from "@/components/issuance/plan-summary-sidebar"
 import { normalizeCompanyCode } from "@/lib/issuance/schema-utils"
 import { isOmintCompany } from "@/lib/issuance/omint-session"
@@ -16,6 +17,7 @@ import { isInterAssistCompany } from "@/lib/issuance/inter-assist-session"
 import { isNewTravelCompany } from "@/lib/issuance/new-travel-session"
 import { isTerrawindCompany } from "@/lib/issuance/terrawind-session"
 import { isUniversalCompany } from "@/lib/issuance/universal-session"
+import { isGoAssistanceCompany } from "@/lib/issuance/go-assistance-session"
 import { UniversalEmissionFlow } from "@/components/issuance/universal-emission-flow"
 import type { SalePaymentReturnStatus } from "@/lib/issuance/sales-types"
 import type { SelectedPlan } from "@/lib/issuance/types"
@@ -63,7 +65,9 @@ export function PlanEmissionView({
   const newTravel = isNewTravelCompany(plan.empresaCotizacion)
   const terrawind = isTerrawindCompany(plan.empresaCotizacion)
   const universal = isUniversalCompany(plan.empresaCotizacion)
-  const hasApiEmission = omint || interAssist || newTravel || terrawind || universal
+  const goAssistance = isGoAssistanceCompany(plan.empresaCotizacion)
+  const hasApiEmission =
+    omint || interAssist || newTravel || terrawind || universal || goAssistance
   const resolvedQuoteId = quoteId || String(plan.id)
 
   const [saleAmount, setSaleAmount] = useState<number | null>(null)
@@ -77,9 +81,11 @@ export function PlanEmissionView({
         ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
         : terrawind
           ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
-          : universal
-            ? `${plan.empresaCotizacion} · Pasajeros, pago simulado y voucher`
-            : "Completá el formulario para emitir la asistencia seleccionada"
+          : goAssistance
+            ? `${plan.empresaCotizacion} · Pasajeros, condición fiscal y checkout`
+            : universal
+              ? `${plan.empresaCotizacion} · Pasajeros, pago simulado y voucher`
+              : "Completá el formulario para emitir la asistencia seleccionada"
 
   return (
     <div className="w-full max-w-6xl mx-auto flex flex-col gap-4">
@@ -158,6 +164,19 @@ export function PlanEmissionView({
             />
           ) : terrawind ? (
             <TerrawindEmissionFlow
+              quoteId={resolvedQuoteId}
+              plan={plan}
+              quotationData={quotationData}
+              initialSaleId={initialSaleId}
+              paymentReturn={paymentReturn}
+              onSaleAmountChange={(amount, currency) => {
+                setSaleAmount(amount)
+                setSaleCurrency(currency)
+              }}
+              onBack={onBack}
+            />
+          ) : goAssistance ? (
+            <GoAssistanceEmissionFlow
               quoteId={resolvedQuoteId}
               plan={plan}
               quotationData={quotationData}
