@@ -668,6 +668,10 @@ body {
   top: 100%;
 }
 
+.bottom-2 {
+  bottom: .5rem;
+}
+
 .z-10 {
   z-index: 10;
 }
@@ -1583,6 +1587,11 @@ body {
   transform: translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y));
 }
 
+.rotate-180 {
+  --tw-rotate: 180deg;
+  transform: translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y));
+}
+
 .scale-110 {
   --tw-scale-x: 1.1;
   --tw-scale-y: 1.1;
@@ -1870,6 +1879,10 @@ body {
   align-self: flex-start;
 }
 
+.self-stretch {
+  align-self: stretch;
+}
+
 .overflow-auto {
   overflow: auto;
 }
@@ -2107,6 +2120,10 @@ body {
 
 .border-destructive\/25 {
   border-color: hsl(var(--destructive) / .25);
+}
+
+.border-destructive\/30 {
+  border-color: hsl(var(--destructive) / .3);
 }
 
 .border-destructive\/40 {
@@ -3958,6 +3975,10 @@ body {
   background-color: #ffffffe6;
 }
 
+.hover\:bg-muted\/30:hover {
+  background-color: hsl(var(--muted) / .3);
+}
+
 .hover\:\!text-red-300:hover {
   --tw-text-opacity: 1 !important;
   color: rgb(252 165 165 / var(--tw-text-opacity, 1)) !important;
@@ -4926,6 +4947,10 @@ body {
 }
 
 @media (min-width: 640px) {
+  .sm\:static {
+    position: static;
+  }
+
   .sm\:bottom-0 {
     bottom: 0;
   }
@@ -5004,6 +5029,10 @@ body {
 
   .sm\:h-9 {
     height: 2.25rem;
+  }
+
+  .sm\:h-10 {
+    height: 2.5rem;
   }
 
   .sm\:max-h-\[55dvh\] {
@@ -5106,6 +5135,10 @@ body {
     align-items: center;
   }
 
+  .sm\:justify-start {
+    justify-content: flex-start;
+  }
+
   .sm\:justify-end {
     justify-content: flex-end;
   }
@@ -5146,6 +5179,10 @@ body {
     --tw-space-x-reverse: 0;
     margin-right: calc(.5rem * var(--tw-space-x-reverse));
     margin-left: calc(.5rem * calc(1 - var(--tw-space-x-reverse)));
+  }
+
+  .sm\:self-start {
+    align-self: flex-start;
   }
 
   .sm\:self-center {
@@ -5268,6 +5305,12 @@ body {
   .sm\:text-xs {
     font-size: .75rem;
     line-height: 1rem;
+  }
+
+  .sm\:shadow-none {
+    --tw-shadow: 0 0 #0000;
+    --tw-shadow-colored: 0 0 #0000;
+    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
   }
 
   .data-\[state\=open\]\:sm\:slide-in-from-bottom-full[data-state="open"] {
@@ -5733,6 +5776,24 @@ body {
 
 .\[\&_\[cmdk-item\]_svg\]\:w-5 [cmdk-item] svg {
   width: 1.25rem;
+}
+
+.\[\&_button\]\:h-11 button {
+  height: 2.75rem;
+}
+
+.\[\&_button\]\:w-full button {
+  width: 100%;
+}
+
+@media (min-width: 640px) {
+  .sm\:\[\&_button\]\:h-10 button {
+    height: 2.5rem;
+  }
+
+  .sm\:\[\&_button\]\:w-auto button {
+    width: auto;
+  }
 }
 
 .\[\&_p\]\:leading-relaxed p {

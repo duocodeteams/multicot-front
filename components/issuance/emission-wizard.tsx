@@ -333,9 +333,6 @@ export function EmissionWizard({ plan, quotationData, quotationId }: EmissionWiz
             </p>
           </div>
         </div>
-        <Badge variant="outline" className="text-[10px] uppercase tracking-wide">
-          Mock · dinámico
-        </Badge>
       </div>
 
       <StepIndicator

@@ -1,12 +1,26 @@
 "use client"
 
-import { CheckCircle2, Shield, FileText, ScrollText, ExternalLink } from "lucide-react"
+import { useState } from "react"
+import {
+  CheckCircle2,
+  ChevronDown,
+  Shield,
+  FileText,
+  ScrollText,
+  ExternalLink,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { toast } from "sonner"
 import type { QuotationData } from "@/components/quotation-form"
 import type { SelectedPlan } from "@/lib/issuance/types"
 import { formatCalendarDateShort, inclusiveTripDays } from "@/lib/date-utils"
+import { cn } from "@/lib/utils"
 
 const destinationLabels: Record<string, string> = {
   "1001": "Europa",
@@ -26,7 +40,7 @@ type PlanSummarySidebarProps = {
   portalUrl?: string
   /** Compacto horizontal para mobile */
   variant?: "sidebar" | "compact"
-  /** Precio de la venta Omint (amount, markup 0). Si está, reemplaza el precio del cotizador. */
+  /** Precio de la venta (amount, markup 0). Si está, reemplaza el precio del cotizador. */
   saleAmount?: number | null
   saleCurrency?: string
 }
@@ -39,9 +53,13 @@ export function PlanSummarySidebar({
   saleAmount,
   saleCurrency,
 }: PlanSummarySidebarProps) {
+  const [compactOpen, setCompactOpen] = useState(false)
   const days = inclusiveTripDays(quotationData.desde, quotationData.hasta)
 
   const hasSaleAmount = typeof saleAmount === "number" && Number.isFinite(saleAmount)
+  const salePriceTitle = plan.empresaCotizacion
+    ? `Precio ${plan.empresaCotizacion}`
+    : "Precio de la compañía"
   const priceLabel = hasSaleAmount
     ? `${(saleCurrency || "ARS").toUpperCase()} ${new Intl.NumberFormat("es-AR", {
         minimumFractionDigits: 2,
@@ -65,52 +83,150 @@ export function PlanSummarySidebar({
     a.click()
   }
 
+  const tripBlock = (
+    <div className="flex flex-col gap-2 text-sm">
+      <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
+        Datos del viaje
+      </p>
+      <dl className="flex flex-col gap-1.5 text-xs">
+        <div className="flex justify-between gap-2">
+          <dt className="text-muted-foreground">Destino</dt>
+          <dd className="font-medium text-right">
+            {destinationLabels[quotationData.destino] || quotationData.destino}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-2">
+          <dt className="text-muted-foreground">Desde</dt>
+          <dd className="font-medium">{formatCalendarDateShort(quotationData.desde)}</dd>
+        </div>
+        <div className="flex justify-between gap-2">
+          <dt className="text-muted-foreground">Hasta</dt>
+          <dd className="font-medium">{formatCalendarDateShort(quotationData.hasta)}</dd>
+        </div>
+        <div className="flex justify-between gap-2">
+          <dt className="text-muted-foreground">Duración</dt>
+          <dd className="font-medium">
+            {days} día{days > 1 ? "s" : ""}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-2">
+          <dt className="text-muted-foreground">Pasajeros</dt>
+          <dd className="font-medium text-right">
+            {quotationData.edades.length} ({quotationData.edades.join(", ")} años)
+          </dd>
+        </div>
+      </dl>
+    </div>
+  )
+
+  const docsBlock = (
+    <div className="flex flex-col gap-1.5 pt-1 border-t border-border">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-full justify-start gap-2 h-10 px-2 text-xs"
+        onClick={() =>
+          handleDownloadPdf(plan.pdfDetallePlan, `Detalle_${plan.name.replace(/\s+/g, "_")}.pdf`)
+        }
+      >
+        <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
+        Detalle del plan
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-full justify-start gap-2 h-10 px-2 text-xs"
+        onClick={() =>
+          handleDownloadPdf(
+            plan.pdfCondicionesGenerales,
+            `Condiciones_${plan.empresaCotizacion}.pdf`
+          )
+        }
+      >
+        <ScrollText className="h-3.5 w-3.5 text-primary shrink-0" />
+        Condiciones generales
+      </Button>
+      {portalUrl && (
+        <a href={portalUrl} target="_blank" rel="noopener noreferrer" className="block">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start gap-2 h-10 px-2 text-xs text-muted-foreground"
+          >
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            Portal de la compañía
+          </Button>
+        </a>
+      )}
+    </div>
+  )
+
   if (variant === "compact") {
     return (
-      <aside className="rounded-xl border border-border bg-card overflow-hidden lg:hidden">
-        <div className="h-0.5 bg-gradient-to-r from-primary via-primary/70 to-accent" />
-        <div className="p-3 flex items-center gap-3">
-          {plan.imagen ? (
-            <img
-              src={plan.imagen}
-              alt={plan.empresaCotizacion}
-              className="h-8 w-auto object-contain shrink-0"
-            />
-          ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 shrink-0">
-              <Shield className="h-4 w-4 text-primary" />
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <p className="text-sm font-semibold text-foreground truncate">{plan.name}</p>
-              {plan.badge && (
-                <Badge className="bg-emerald-600 text-white hover:bg-emerald-600 text-[9px] uppercase px-1.5 py-0">
-                  {plan.badge}
-                </Badge>
+      <Collapsible open={compactOpen} onOpenChange={setCompactOpen}>
+        <aside className="rounded-xl border border-border bg-card overflow-hidden lg:hidden">
+          <div className="h-0.5 bg-gradient-to-r from-primary via-primary/70 to-accent" />
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="w-full p-3 flex items-center gap-3 text-left hover:bg-muted/30 transition-colors"
+            >
+              {plan.imagen ? (
+                <img
+                  src={plan.imagen}
+                  alt={plan.empresaCotizacion}
+                  className="h-8 w-auto object-contain shrink-0"
+                />
+              ) : (
+                <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 shrink-0">
+                  <Shield className="h-4 w-4 text-primary" />
+                </div>
               )}
-            </div>
-            <p className="text-[11px] text-muted-foreground truncate">
-              {plan.empresaCotizacion} · {destinationLabels[quotationData.destino] || quotationData.destino} · {days}d
-            </p>
-          </div>
-          <div className="text-right shrink-0">
-            {!hasSaleAmount &&
-              plan.badge &&
-              plan.basePriceUsd !== undefined &&
-              plan.priceUsd !== undefined &&
-              plan.basePriceUsd > plan.priceUsd && (
-                <p className="text-[10px] text-muted-foreground line-through">
-                  USD {formatNumber(plan.basePriceUsd)}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="text-sm font-semibold text-foreground truncate">{plan.name}</p>
+                  {plan.badge && (
+                    <Badge className="bg-emerald-600 text-white hover:bg-emerald-600 text-[9px] uppercase px-1.5 py-0">
+                      {plan.badge}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {plan.empresaCotizacion} ·{" "}
+                  {destinationLabels[quotationData.destino] || quotationData.destino} · {days}d
                 </p>
-              )}
-            <p className="text-sm font-bold text-foreground">{priceLabel}</p>
-            {hasSaleAmount && (
-              <p className="text-[10px] text-muted-foreground">precio Omint</p>
-            )}
-          </div>
-        </div>
-      </aside>
+              </div>
+              <div className="text-right shrink-0">
+                {!hasSaleAmount &&
+                  plan.badge &&
+                  plan.basePriceUsd !== undefined &&
+                  plan.priceUsd !== undefined &&
+                  plan.basePriceUsd > plan.priceUsd && (
+                    <p className="text-[10px] text-muted-foreground line-through">
+                      USD {formatNumber(plan.basePriceUsd)}
+                    </p>
+                  )}
+                <p className="text-sm font-bold text-foreground">{priceLabel}</p>
+                {hasSaleAmount && (
+                  <p className="text-[10px] text-muted-foreground">{salePriceTitle}</p>
+                )}
+              </div>
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                  compactOpen && "rotate-180"
+                )}
+              />
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="px-3 pb-3 flex flex-col gap-3 border-t border-border/60 pt-3">
+              {tripBlock}
+              {docsBlock}
+            </div>
+          </CollapsibleContent>
+        </aside>
+      </Collapsible>
     )
   }
 
@@ -119,7 +235,6 @@ export function PlanSummarySidebar({
       <div className="h-1 bg-gradient-to-r from-primary via-primary/70 to-accent" />
 
       <div className="p-4 flex flex-col gap-4">
-        {/* Cabecera plan */}
         <div className="flex items-start gap-3">
           {plan.imagen ? (
             <img
@@ -156,10 +271,9 @@ export function PlanSummarySidebar({
           </div>
         </div>
 
-        {/* Precio */}
         <div className="rounded-lg bg-primary/8 border border-primary/15 p-3">
           <p className="text-[10px] text-muted-foreground mb-0.5 uppercase tracking-wide">
-            {hasSaleAmount ? "Precio Omint" : "Precio de venta"}
+            {hasSaleAmount ? salePriceTitle : "Precio de venta"}
           </p>
           {!hasSaleAmount &&
             plan.badge &&
@@ -181,9 +295,7 @@ export function PlanSummarySidebar({
               </p>
             )}
           <p className="text-2xl font-bold text-foreground leading-tight">{priceLabel}</p>
-          {hasSaleAmount ? (
-            <p className="text-[11px] text-muted-foreground mt-1">Sin markup del panel</p>
-          ) : (
+          {!hasSaleAmount && (
             <>
               {plan.priceUsd !== undefined &&
                 plan.priceArs !== undefined &&
@@ -209,81 +321,8 @@ export function PlanSummarySidebar({
           </div>
         </div>
 
-        {/* Viaje */}
-        <div className="flex flex-col gap-2 text-sm">
-          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-            Datos del viaje
-          </p>
-          <dl className="flex flex-col gap-1.5 text-xs">
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted-foreground">Destino</dt>
-              <dd className="font-medium text-right">
-                {destinationLabels[quotationData.destino] || quotationData.destino}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted-foreground">Desde</dt>
-              <dd className="font-medium">{formatCalendarDateShort(quotationData.desde)}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted-foreground">Hasta</dt>
-              <dd className="font-medium">{formatCalendarDateShort(quotationData.hasta)}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted-foreground">Duración</dt>
-              <dd className="font-medium">
-                {days} día{days > 1 ? "s" : ""}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted-foreground">Pasajeros</dt>
-              <dd className="font-medium text-right">
-                {quotationData.edades.length} ({quotationData.edades.join(", ")} años)
-              </dd>
-            </div>
-          </dl>
-        </div>
-
-        {/* PDFs */}
-        <div className="flex flex-col gap-1.5 pt-1 border-t border-border">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 h-8 px-2 text-xs"
-            onClick={() =>
-              handleDownloadPdf(plan.pdfDetallePlan, `Detalle_${plan.name.replace(/\s+/g, "_")}.pdf`)
-            }
-          >
-            <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
-            Detalle del plan
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 h-8 px-2 text-xs"
-            onClick={() =>
-              handleDownloadPdf(
-                plan.pdfCondicionesGenerales,
-                `Condiciones_${plan.empresaCotizacion}.pdf`
-              )
-            }
-          >
-            <ScrollText className="h-3.5 w-3.5 text-primary shrink-0" />
-            Condiciones generales
-          </Button>
-          {portalUrl && (
-            <a href={portalUrl} target="_blank" rel="noopener noreferrer" className="block">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full justify-start gap-2 h-8 px-2 text-xs text-muted-foreground"
-              >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                Portal de la compañía
-              </Button>
-            </a>
-          )}
-        </div>
+        {tripBlock}
+        {docsBlock}
       </div>
     </aside>
   )

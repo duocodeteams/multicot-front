@@ -15,7 +15,8 @@ import type {
 } from "../issuance/types"
 // import { apiClient } from "../api"
 
-const USE_MOCK = true
+/** Desactivado para producción: no emitir “éxitos” falsos si falta la API real. */
+const USE_MOCK = false
 
 export type { IssuanceListItem }
 

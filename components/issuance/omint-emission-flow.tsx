@@ -1,6 +1,12 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { EmissionPaymentActions } from "@/components/issuance/emission-payment-actions"
+import {
+  EmissionPassengerSection,
+  firstPassengerErrorIndex,
+  passengerHasErrors,
+} from "@/components/issuance/emission-passenger-section"
 import {
   AlertCircle,
   ArrowRight,
@@ -44,6 +50,7 @@ import {
   createSalePayment,
   getSale,
   openOrResumeSale,
+  openSaleVoucherPdf,
   postSalePassengers,
 } from "@/lib/services"
 import { persistOpenSale } from "@/lib/issuance/sale-persistence"
@@ -208,6 +215,13 @@ export function OmintEmissionFlow({
     voucher_number?: string | null
     voucher_url?: string | null
   } | null>(null)
+  const [openingVoucher, setOpeningVoucher] = useState(false)
+  const [openPassengerIndex, setOpenPassengerIndex] = useState(0)
+
+  useEffect(() => {
+    const errorIndex = firstPassengerErrorIndex(fieldErrors)
+    if (errorIndex !== null) setOpenPassengerIndex(errorIndex)
+  }, [fieldErrors])
 
   const fallbackAges = (quotationData?.edades ?? [])
     .map((a) => Number(a))
@@ -683,6 +697,28 @@ export function OmintEmissionFlow({
     )
   }
 
+  const handleOpenVoucher = async () => {
+    if (!sale?.id) return
+    const publicUrl = confirmResult?.voucher_url || sale.voucher_url
+    if (
+      publicUrl &&
+      (publicUrl.startsWith("http://") || publicUrl.startsWith("https://"))
+    ) {
+      window.open(publicUrl, "_blank", "noopener,noreferrer")
+      return
+    }
+    setOpeningVoucher(true)
+    try {
+      await openSaleVoucherPdf(sale.id, "es")
+    } catch (err) {
+      toast.error("No se pudo abrir el voucher", {
+        description: getApiErrorMessage(err),
+      })
+    } finally {
+      setOpeningVoucher(false)
+    }
+  }
+
   if (step === "done") {
     return (
       <Card className="border-emerald-500/30">
@@ -709,17 +745,19 @@ export function OmintEmissionFlow({
               </p>
             </div>
           )}
-          {(confirmResult?.voucher_url || sale?.voucher_url) && (
-            <a
-              href={(confirmResult?.voucher_url || sale?.voucher_url) ?? undefined}
-              target="_blank"
-              rel="noopener noreferrer"
+          {sale?.id && (
+            <Button
+              className="w-full sm:w-auto gap-2"
+              onClick={() => void handleOpenVoucher()}
+              disabled={openingVoucher}
             >
-              <Button className="w-full sm:w-auto gap-2">
+              {openingVoucher ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
                 <ExternalLink className="h-4 w-4" />
-                Ver voucher
-              </Button>
-            </a>
+              )}
+              {openingVoucher ? "Abriendo…" : "Ver voucher"}
+            </Button>
           )}
         </CardContent>
       </Card>
@@ -802,14 +840,10 @@ export function OmintEmissionFlow({
               </p>
             )}
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button
-                variant="outline"
-                onClick={() => setStep("passengers")}
-                disabled={submittingPayment}
-              >
-                Volver a pasajeros
-              </Button>
+            <EmissionPaymentActions
+              onBackToPassengers={() => setStep("passengers")}
+              backDisabled={submittingPayment}
+            >
               <Button onClick={handleStartPayment} disabled={submittingPayment} className="gap-2">
                 {submittingPayment ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -818,6 +852,15 @@ export function OmintEmissionFlow({
                 )}
                 {submittingPayment ? "Generando link…" : "Ir a pagar"}
               </Button>
+              {sale?.payment_status === "pending" && (
+                <Button
+                  variant="secondary"
+                  onClick={handleRetryConfirm}
+                  disabled={submittingPayment}
+                >
+                  Ya pagué — confirmar
+                </Button>
+              )}
               {sale?.checkout_url && (
                 <Button
                   variant="outline"
@@ -829,12 +872,7 @@ export function OmintEmissionFlow({
                   Copiar link
                 </Button>
               )}
-              {sale?.payment_status === "pending" && (
-                <Button variant="secondary" onClick={handleRetryConfirm} disabled={submittingPayment}>
-                  Ya pagué — confirmar
-                </Button>
-              )}
-            </div>
+            </EmissionPaymentActions>
           </CardContent>
         </Card>
       </div>
@@ -854,18 +892,16 @@ export function OmintEmissionFlow({
       )}
 
       {passengers.map((p, index) => (
-        <Card key={index}>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              {p.is_holder ? "Titular" : `Pasajero ${index + 1}`}
-              {typeof p.quotedAge === "number" && (
-                <span className="text-xs font-normal text-muted-foreground">
-                  Edad cotizada: {p.quotedAge}
-                </span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <EmissionPassengerSection
+          key={index}
+          title={p.is_holder ? "Titular" : `Pasajero ${index + 1}`}
+          subtitle={
+            typeof p.quotedAge === "number" ? `Edad cotizada: ${p.quotedAge}` : undefined
+          }
+          open={openPassengerIndex === index}
+          onOpenChange={(open) => setOpenPassengerIndex(open ? index : -1)}
+          hasErrors={passengerHasErrors(fieldErrors, index)}
+        >
             <Field
               label="Nombre"
               error={fieldErrors[`p.${index}.first_name`]}
@@ -967,8 +1003,7 @@ export function OmintEmissionFlow({
                 />
               </>
             )}
-          </CardContent>
-        </Card>
+        </EmissionPassengerSection>
       ))}
 
       <Card>
@@ -1022,7 +1057,7 @@ export function OmintEmissionFlow({
       <Button
         onClick={handleSubmitPassengers}
         disabled={submittingPassengers}
-        className="w-full sm:w-auto gap-2 self-start"
+        className="h-11 w-full gap-2 self-stretch sm:h-10 sm:w-auto sm:self-start sticky bottom-2 z-10 shadow-md sm:static sm:shadow-none"
       >
         {submittingPassengers ? (
           <Loader2 className="h-4 w-4 animate-spin" />

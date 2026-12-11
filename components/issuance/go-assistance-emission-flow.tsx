@@ -7,6 +7,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { EmissionPaymentActions } from "@/components/issuance/emission-payment-actions"
+import {
+  EmissionPassengerSection,
+  firstPassengerErrorIndex,
+  passengerHasErrors,
+} from "@/components/issuance/emission-passenger-section"
 import {
   AlertCircle,
   ArrowRight,
@@ -58,6 +64,7 @@ import {
   getSale,
   getSaleFiscalConditions,
   openOrResumeSale,
+  openSaleVoucherPdf,
   postSalePassengers,
 } from "@/lib/services"
 import { persistOpenSale } from "@/lib/issuance/sale-persistence"
@@ -218,6 +225,12 @@ export function GoAssistanceEmissionFlow({
   const [fiscalConditions, setFiscalConditions] = useState<SaleCatalogItem[]>([])
   const [situacionFiscalId, setSituacionFiscalId] = useState("")
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [openPassengerIndex, setOpenPassengerIndex] = useState(0)
+
+  useEffect(() => {
+    const errorIndex = firstPassengerErrorIndex(fieldErrors)
+    if (errorIndex !== null) setOpenPassengerIndex(errorIndex)
+  }, [fieldErrors])
 
   const [paymentMethods, setPaymentMethods] = useState<SalePaymentMethod[]>([])
   const [selectedMethodId, setSelectedMethodId] = useState("")
@@ -241,6 +254,7 @@ export function GoAssistanceEmissionFlow({
     voucher_number?: string | null
     voucher_url?: string | null
   } | null>(null)
+  const [openingVoucher, setOpeningVoucher] = useState(false)
 
   const fallbackAges = (quotationData?.edades ?? [])
     .map((a) => Number(a))
@@ -393,14 +407,8 @@ export function GoAssistanceEmissionFlow({
           )
         }
 
-        // Capturar cipher ANTES de limpiar la URL (query `url` / `encrypted_url`, o href entera).
-        const fromQuery = readGoEncryptedUrlFromLocation()
-        const fromReturn =
-          fromQuery ||
-          (paymentReturn && typeof window !== "undefined"
-            ? window.location.href
-            : null)
-        rememberEncryptedUrl(fromReturn)
+        // Solo aceptar cipher real de GO (`url` / `encrypted_url`). Nunca el href completo.
+        rememberEncryptedUrl(readGoEncryptedUrlFromLocation())
 
         let next: Sale
 
@@ -489,6 +497,18 @@ export function GoAssistanceEmissionFlow({
           encryptedUrl ||
           readGoEncryptedUrlFromLocation()
         if (cipher) rememberEncryptedUrl(cipher)
+        if (!cipher?.trim()) {
+          if (cancelled) return
+          setErrorMessage(
+            "Falta la referencia de pago de GoAssistance. Volvé desde el link de pago (no confirmes solo desde esta pestaña) e intentá de nuevo."
+          )
+          setStep("payment")
+          toast.error("No se pudo confirmar el pago", {
+            description:
+              "GO no devolvió la referencia cifrada. Completá el checkout y regresá con el link de retorno.",
+          })
+          return
+        }
         const result = await confirmSalePayment(sale!.id, {
           encryptedUrl: cipher,
         })
@@ -509,7 +529,10 @@ export function GoAssistanceEmissionFlow({
           if (cancelled) return
           applySale(refreshed)
           setStep("payment")
-          toast.message("Pago pendiente")
+          toast.message("Pago pendiente", {
+            description:
+              "GoAssistance todavía no confirmó el cobro. Si ya pagaste, esperá un momento o volvé desde el link de retorno.",
+          })
         }
       } catch (err) {
         if (cancelled) return
@@ -794,9 +817,16 @@ export function GoAssistanceEmissionFlow({
 
   const handleRetryConfirm = async () => {
     if (!sale?.id) return
-    rememberEncryptedUrl(
+    const cipher =
       encryptedUrlRef.current || encryptedUrl || readGoEncryptedUrlFromLocation()
-    )
+    rememberEncryptedUrl(cipher)
+    if (!cipher?.trim()) {
+      toast.error("Falta la referencia de pago", {
+        description:
+          "Completá el checkout de GoAssistance y volvé con el link de retorno antes de confirmar.",
+      })
+      return
+    }
     setStep("confirming")
   }
 
@@ -846,6 +876,28 @@ export function GoAssistanceEmissionFlow({
     )
   }
 
+  const handleOpenVoucher = async () => {
+    if (!sale?.id) return
+    const publicUrl = confirmResult?.voucher_url || sale.voucher_url
+    if (
+      publicUrl &&
+      (publicUrl.startsWith("http://") || publicUrl.startsWith("https://"))
+    ) {
+      window.open(publicUrl, "_blank", "noopener,noreferrer")
+      return
+    }
+    setOpeningVoucher(true)
+    try {
+      await openSaleVoucherPdf(sale.id, "es")
+    } catch (err) {
+      toast.error("No se pudo abrir el voucher", {
+        description: getApiErrorMessage(err),
+      })
+    } finally {
+      setOpeningVoucher(false)
+    }
+  }
+
   if (step === "done") {
     return (
       <Card className="border-emerald-500/30">
@@ -872,17 +924,19 @@ export function GoAssistanceEmissionFlow({
               </p>
             </div>
           )}
-          {(confirmResult?.voucher_url || sale?.voucher_url) && (
-            <a
-              href={(confirmResult?.voucher_url || sale?.voucher_url) ?? undefined}
-              target="_blank"
-              rel="noopener noreferrer"
+          {sale?.id && (
+            <Button
+              className="w-full sm:w-auto gap-2"
+              onClick={() => void handleOpenVoucher()}
+              disabled={openingVoucher}
             >
-              <Button className="w-full sm:w-auto gap-2">
+              {openingVoucher ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
                 <ExternalLink className="h-4 w-4" />
-                Ver voucher
-              </Button>
-            </a>
+              )}
+              {openingVoucher ? "Abriendo…" : "Ver voucher"}
+            </Button>
           )}
         </CardContent>
       </Card>
@@ -904,9 +958,9 @@ export function GoAssistanceEmissionFlow({
               Medio de pago GoAssistance
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              El link de pago de GO se abre en otra pestaña. Cuando termines, usá “Ya
-              pagué — confirmar”. Si el retorno no aterriza acá, hay que configurar el
-              afiliado en el backoffice de GO.
+              El link de pago de GO se abre en otra pestaña. Al volver, confirmá el pago
+              acá. Si el retorno no trae la referencia, abrí de nuevo el checkout y
+              regresá con el link de pago.
             </p>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -979,14 +1033,10 @@ export function GoAssistanceEmissionFlow({
               </p>
             )}
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button
-                variant="outline"
-                onClick={() => setStep("passengers")}
-                disabled={submittingPayment}
-              >
-                Volver a pasajeros
-              </Button>
+            <EmissionPaymentActions
+              onBackToPassengers={() => setStep("passengers")}
+              backDisabled={submittingPayment}
+            >
               <Button
                 onClick={() => void handleStartPayment()}
                 disabled={submittingPayment || paymentMethods.length === 0}
@@ -999,6 +1049,15 @@ export function GoAssistanceEmissionFlow({
                 )}
                 {submittingPayment ? "Generando link…" : "Ir a pagar"}
               </Button>
+              {sale?.payment_status === "pending" && (
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleRetryConfirm()}
+                  disabled={submittingPayment}
+                >
+                  Ya pagué — confirmar
+                </Button>
+              )}
               {sale?.checkout_url && (
                 <Button
                   variant="outline"
@@ -1010,16 +1069,7 @@ export function GoAssistanceEmissionFlow({
                   Copiar link
                 </Button>
               )}
-              {sale?.payment_status === "pending" && (
-                <Button
-                  variant="secondary"
-                  onClick={() => void handleRetryConfirm()}
-                  disabled={submittingPayment}
-                >
-                  Ya pagué — confirmar
-                </Button>
-              )}
-            </div>
+            </EmissionPaymentActions>
           </CardContent>
         </Card>
       </div>
@@ -1076,18 +1126,16 @@ export function GoAssistanceEmissionFlow({
       </Card>
 
       {passengers.map((p, index) => (
-        <Card key={index}>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              {p.is_holder ? "Titular" : `Pasajero ${index + 1}`}
-              {typeof p.quotedAge === "number" && (
-                <span className="text-xs font-normal text-muted-foreground">
-                  Edad cotizada: {p.quotedAge}
-                </span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <EmissionPassengerSection
+          key={index}
+          title={p.is_holder ? "Titular" : `Pasajero ${index + 1}`}
+          subtitle={
+            typeof p.quotedAge === "number" ? `Edad cotizada: ${p.quotedAge}` : undefined
+          }
+          open={openPassengerIndex === index}
+          onOpenChange={(open) => setOpenPassengerIndex(open ? index : -1)}
+          hasErrors={passengerHasErrors(fieldErrors, index)}
+        >
             <Field
               label="Nombre"
               error={fieldErrors[`p.${index}.first_name`]}
@@ -1218,8 +1266,7 @@ export function GoAssistanceEmissionFlow({
                 />
               </>
             )}
-          </CardContent>
-        </Card>
+        </EmissionPassengerSection>
       ))}
 
       <Card>
@@ -1273,7 +1320,7 @@ export function GoAssistanceEmissionFlow({
       <Button
         onClick={() => void handleSubmitPassengers()}
         disabled={submittingPassengers}
-        className="w-full sm:w-auto gap-2 self-start"
+        className="h-11 w-full gap-2 self-stretch sm:h-10 sm:w-auto sm:self-start sticky bottom-2 z-10 shadow-md sm:static sm:shadow-none"
       >
         {submittingPassengers ? (
           <Loader2 className="h-4 w-4 animate-spin" />

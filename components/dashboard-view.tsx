@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
 import { DashboardHeader } from "@/components/dashboard-header"
@@ -234,20 +235,40 @@ export function DashboardView() {
     getSale(saleIdFromUrl)
       .then((sale) => {
         const company = String(sale.company || "").toLowerCase()
-        if (company.includes("universal")) setResumeCompany("universal")
-        else if (company.includes("inter")) setResumeCompany("inter_assist")
+        let resolved: ResumeCompany = null
+        if (company.includes("universal")) resolved = "universal"
+        else if (company.includes("inter")) resolved = "inter_assist"
         else if (company.includes("new_travel") || company.includes("newtravel")) {
-          setResumeCompany("new_travel")
+          resolved = "new_travel"
         } else if (company.includes("terrawind") || company.includes("terra")) {
-          setResumeCompany("terrawind")
-        } else if (company.includes("go_assistance") || company.includes("goassistance") || company === "go") {
-          setResumeCompany("go_assistance")
-        } else if (company.includes("omint")) setResumeCompany("omint")
-        else setResumeCompany(null)
+          resolved = "terrawind"
+        } else if (
+          company.includes("go_assistance") ||
+          company.includes("goassistance") ||
+          company === "go"
+        ) {
+          resolved = "go_assistance"
+        } else if (company.includes("omint")) resolved = "omint"
+
+        setResumeCompany(resolved)
+        if (!resolved) {
+          toast.error("No se pudo retomar la emisión", {
+            description:
+              "No reconocimos la compañía de esta venta. Abrila desde Mis ventas o Emisiones.",
+          })
+          setResumeSaleId(null)
+          setPaymentReturn(null)
+          return
+        }
         setView("emission")
       })
-      .catch(() => {
-        // Sin venta usable: quedarse en form
+      .catch((err: unknown) => {
+        const message =
+          err instanceof Error ? err.message : "No se pudo cargar la venta del retorno de pago"
+        toast.error("No se pudo retomar la emisión", { description: message })
+        setResumeSaleId(null)
+        setPaymentReturn(null)
+        setResumeCompany(null)
       })
   }, [])
 
@@ -515,12 +536,7 @@ export function DashboardView() {
               />
             </div>
           )}
-          {showResumeOnlyEmission &&
-            resumeCompany !== "inter_assist" &&
-            resumeCompany !== "new_travel" &&
-            resumeCompany !== "terrawind" &&
-            resumeCompany !== "universal" &&
-            resumeCompany !== "go_assistance" && (
+          {showResumeOnlyEmission && resumeCompany === "omint" && (
             <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
               <div>
                 <h2 className="text-lg font-semibold text-foreground">Retomar emisión Omint</h2>
@@ -531,6 +547,18 @@ export function DashboardView() {
                 paymentReturn={paymentReturn}
                 onBack={handleBack}
               />
+            </div>
+          )}
+          {showResumeOnlyEmission && !resumeCompany && (
+            <div className="w-full max-w-3xl mx-auto flex flex-col gap-3 rounded-xl border border-destructive/30 bg-card p-4">
+              <h2 className="text-lg font-semibold text-foreground">No se pudo retomar la emisión</h2>
+              <p className="text-sm text-muted-foreground">
+                Falta el contexto de la compañía para la venta {resumeSaleId}. Volvé a Mis ventas o
+                Emisiones y abrí la venta desde ahí.
+              </p>
+              <Button variant="outline" className="w-fit" onClick={handleBack}>
+                Volver al inicio
+              </Button>
             </div>
           )}
           {view === "promotions" && <PromotionsView />}

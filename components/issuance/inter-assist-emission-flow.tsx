@@ -7,6 +7,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { EmissionPaymentActions } from "@/components/issuance/emission-payment-actions"
+import {
+  EmissionPassengerSection,
+  firstPassengerErrorIndex,
+  passengerHasErrors,
+} from "@/components/issuance/emission-passenger-section"
 import {
   AlertCircle,
   ArrowRight,
@@ -399,6 +405,13 @@ export function InterAssistEmissionFlow({
   })
   const [receivePromotions, setReceivePromotions] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [openPassengerIndex, setOpenPassengerIndex] = useState(0)
+
+  useEffect(() => {
+    const errorIndex = firstPassengerErrorIndex(fieldErrors)
+    if (errorIndex !== null) setOpenPassengerIndex(errorIndex)
+  }, [fieldErrors])
+
   const [submittingPassengers, setSubmittingPassengers] = useState(false)
 
   const [paymentMethods, setPaymentMethods] = useState<SalePaymentMethod[]>([])
@@ -1437,42 +1450,10 @@ export function InterAssistEmissionFlow({
               <p className="text-xs text-muted-foreground">Generando el link de pago…</p>
             )}
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button
-                variant="outline"
-                onClick={() => setStep("passengers")}
-                disabled={busyPayment}
-              >
-                Volver a pasajeros
-              </Button>
-              {pending && (
-                <Button variant="secondary" onClick={handleRetryConfirm} disabled={busyPayment}>
-                  Reintentar confirmación
-                </Button>
-              )}
-              {checkoutUrl && (
-                <Button
-                  variant="outline"
-                  onClick={handleResumeCheckout}
-                  disabled={busyPayment}
-                  className="gap-2"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                  {readyCheckoutUrl && !pending ? "Abrir checkout" : "Continuar en la pasarela"}
-                </Button>
-              )}
-              {checkoutUrl && (
-                <Button
-                  variant="outline"
-                  onClick={() => void handleCopyCheckout()}
-                  disabled={busyPayment}
-                  className="gap-2"
-                >
-                  <Copy className="h-4 w-4" />
-                  Copiar link
-                </Button>
-              )}
-              {/* Un solo CTA con spinner: nuevo link si ya hay checkout; si no, ir a pagar. */}
+            <EmissionPaymentActions
+              onBackToPassengers={() => setStep("passengers")}
+              backDisabled={busyPayment}
+            >
               {gatewayLocked && checkoutUrl ? (
                 <Button
                   onClick={() => void handleStartPayment({ forceNew: true })}
@@ -1500,7 +1481,34 @@ export function InterAssistEmissionFlow({
                   {busyPayment ? "Generando link…" : "Ir a pagar"}
                 </Button>
               )}
-            </div>
+              {pending && (
+                <Button variant="secondary" onClick={handleRetryConfirm} disabled={busyPayment}>
+                  Reintentar confirmación
+                </Button>
+              )}
+              {checkoutUrl && (
+                <Button
+                  variant="outline"
+                  onClick={handleResumeCheckout}
+                  disabled={busyPayment}
+                  className="gap-2"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  {readyCheckoutUrl && !pending ? "Abrir checkout" : "Continuar en la pasarela"}
+                </Button>
+              )}
+              {checkoutUrl && (
+                <Button
+                  variant="outline"
+                  onClick={() => void handleCopyCheckout()}
+                  disabled={busyPayment}
+                  className="gap-2"
+                >
+                  <Copy className="h-4 w-4" />
+                  Copiar link
+                </Button>
+              )}
+            </EmissionPaymentActions>
           </CardContent>
         </Card>
       </div>
@@ -1522,18 +1530,16 @@ export function InterAssistEmissionFlow({
       )}
 
       {passengers.map((p, index) => (
-        <Card key={index}>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              {p.is_holder ? "Titular" : `Pasajero ${index + 1}`}
-              {typeof p.quotedAge === "number" && (
-                <span className="text-xs font-normal text-muted-foreground">
-                  Edad cotizada: {p.quotedAge}
-                </span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <EmissionPassengerSection
+          key={index}
+          title={p.is_holder ? "Titular" : `Pasajero ${index + 1}`}
+          subtitle={
+            typeof p.quotedAge === "number" ? `Edad cotizada: ${p.quotedAge}` : undefined
+          }
+          open={openPassengerIndex === index}
+          onOpenChange={(open) => setOpenPassengerIndex(open ? index : -1)}
+          hasErrors={passengerHasErrors(fieldErrors, index)}
+        >
             <Field
               label="Nombre"
               error={fieldErrors[`p.${index}.first_name`]}
@@ -1629,8 +1635,7 @@ export function InterAssistEmissionFlow({
                 />
               </>
             )}
-          </CardContent>
-        </Card>
+        </EmissionPassengerSection>
       ))}
 
       <Card>
@@ -1684,7 +1689,7 @@ export function InterAssistEmissionFlow({
       <Button
         onClick={handleSubmitPassengers}
         disabled={submittingPassengers}
-        className="w-full sm:w-auto gap-2 self-start"
+        className="h-11 w-full gap-2 self-stretch sm:h-10 sm:w-auto sm:self-start sticky bottom-2 z-10 shadow-md sm:static sm:shadow-none"
       >
         {submittingPassengers ? (
           <Loader2 className="h-4 w-4 animate-spin" />

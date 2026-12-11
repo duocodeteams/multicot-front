@@ -33,6 +33,8 @@ export const AGENCY_CREDENTIAL_FIELDS_BY_SLUG: Record<string, AgencyCredentialFi
       help: "Podés dejarlo vacío. La cotización no lo usa; se guarda para la emisión. Si lo borrás y guardás, se elimina el secreto anterior.",
     },
   ],
+  // Universal: 1 productor = 1 agencia = par organizacion_emisora + vendedor.
+  // El PUT manda ambas keys; los sellers de la agencia heredan esa identidad.
   universal: [
     {
       key: "organizacion_emisora",
@@ -40,7 +42,15 @@ export const AGENCY_CREDENTIAL_FIELDS_BY_SLUG: Record<string, AgencyCredentialFi
       type: "text",
       required: true,
       placeholder: "1-CVOEAYQ",
-      help: "RowId de Siebel de la agencia. Lo usa el vendedor para cotizar y emitir. Si no se carga, se usa la organización del servidor. Usuario y convenio no se cargan acá.",
+      help: "RowId de Siebel del productor (esta agencia). Obligatorio junto con el código de vendedor.",
+    },
+    {
+      key: "vendedor",
+      label: "Vendedor",
+      type: "text",
+      required: true,
+      placeholder: "TOMASINLUCIANO",
+      help: "Código de vendedor Siebel de este productor. Se guarda por agencia; lo usan todos sus vendedores al cotizar y emitir. Usuario y convenio siguen en el servidor.",
     },
   ],
 }

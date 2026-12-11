@@ -48,7 +48,11 @@ import {
   getOpenSaleByStorageKey,
   persistOpenSale,
 } from "../issuance/sale-persistence"
-import { rememberMySaleId } from "../issuance/my-sales-persistence"
+import {
+  listRememberedSaleIds,
+  rememberMySaleId,
+} from "../issuance/my-sales-persistence"
+import { getApiErrorStatus } from "../api"
 import type { QuotationData } from "@/components/quotation-form"
 import type { SelectedPlan } from "../issuance/types"
 
@@ -61,25 +65,51 @@ export type CreateSaleRequest =
   | CreateGoAssistanceSaleRequest
 
 function getErrorStatus(err: unknown): number | undefined {
-  if (err && typeof err === "object" && "status" in err) {
-    const status = (err as { status?: number }).status
-    return typeof status === "number" ? status : undefined
-  }
-  return undefined
+  return getApiErrorStatus(err)
 }
 
 /**
  * Abre o retoma una venta según la guía del back:
  * 1) Si hay sale_id persistido (o preferred) → GET
  * 2) Si no → POST (200/201; si había una issued, el back crea otra)
- * 3) Si POST 409 (venta en curso de otro contexto) → GET del sale_id guardado
+ * 3) Si POST 409 (venta en curso) → GET del sale_id guardado / recordado
  *
  * `forceNew` (elegir plan desde resultados): ignora localStorage y pide venta nueva al back.
+ *
+ * Deduplica llamadas concurrentes (React Strict Mode monta el efecto 2 veces):
+ * sin esto el 2º POST limpia el storage y falla con 409, y la UI muestra error
+ * aunque la 1ª venta ya se haya creado.
  */
 function isTerminalEmissionStatus(status: unknown): boolean {
   const value = String(status || "")
   return value === "issued" || value === "cancelled"
 }
+
+function saleMatchesQuote(sale: Sale, company: SaleCompanySlug, quoteId: string): boolean {
+  const q = quoteId.trim()
+  if (!q) return false
+  const companyRaw = String(sale.company || sale.company_name || "").toLowerCase()
+  const companyOk =
+    !companyRaw ||
+    companyRaw.includes(company) ||
+    companyRaw.includes(company.replace(/_/g, ""))
+  if (!companyOk) return false
+
+  if (String(sale.quote_id || "").trim() === q) return true
+  if (String(sale.external_plan_id || "").trim() === q) return true
+  // Omint: quote_id compuesto quotationId|productId
+  if (q.includes("|")) {
+    const [quotationId, productId] = q.split("|")
+    const saleQuote = String(sale.quote_id || "").toLowerCase()
+    const saleProduct = String(sale.external_plan_id || "").trim()
+    if (productId && saleProduct && saleProduct === productId) return true
+    if (quotationId && saleQuote.includes(quotationId.toLowerCase())) return true
+  }
+  return false
+}
+
+/** Promesas en vuelo por compañía+storageKey (evita doble POST al montar). */
+const inflightOpenSales = new Map<string, Promise<Sale>>()
 
 export async function openOrResumeSale(opts: {
   company: SaleCompanySlug
@@ -88,6 +118,30 @@ export async function openOrResumeSale(opts: {
   storageKey?: string
   preferredSaleId?: string | null
   /** true = cotización/plan nuevo: no reusar sale_id del browser. */
+  forceNew?: boolean
+  createPayload: CreateSaleRequest
+  plan?: SelectedPlan
+  quotationData?: QuotationData
+}): Promise<Sale> {
+  const storageKey = opts.storageKey || opts.quoteId
+  const inflightKey = `${opts.company}::${storageKey}`
+  const existingInflight = inflightOpenSales.get(inflightKey)
+  if (existingInflight) return existingInflight
+
+  const run = openOrResumeSaleOnce(opts).finally(() => {
+    if (inflightOpenSales.get(inflightKey) === run) {
+      inflightOpenSales.delete(inflightKey)
+    }
+  })
+  inflightOpenSales.set(inflightKey, run)
+  return run
+}
+
+async function openOrResumeSaleOnce(opts: {
+  company: SaleCompanySlug
+  quoteId: string
+  storageKey?: string
+  preferredSaleId?: string | null
   forceNew?: boolean
   createPayload: CreateSaleRequest
   plan?: SelectedPlan
@@ -159,19 +213,79 @@ export async function openOrResumeSale(opts: {
     return save(created)
   } catch (err) {
     const status = getErrorStatus(err)
-    if (status === 409) {
-      const fallbackId =
-        getOpenSaleByStorageKey(company, storageKey)?.saleId ||
-        (!forceNew ? candidateId : null)
-      if (!fallbackId) {
-        throw new Error(
-          "No se pudo abrir la venta. Reintentá cotizar o retomá desde Mis ventas."
-        )
-      }
-      return save(await getSale(fallbackId))
-    }
-    throw err
+    if (status !== 409) throw err
+
+    // Un POST concurrente pudo persistir el id un instante después del clear de forceNew.
+    const recovered = await recoverSaleAfterConflict({
+      company,
+      quoteId,
+      storageKey,
+      preferredSaleId,
+      candidateId,
+    })
+    if (recovered) return save(recovered)
+
+    throw new Error(
+      "No se pudo abrir la venta. Reintentá seleccionar el plan o retomá desde Mis ventas."
+    )
   }
+}
+
+async function recoverSaleAfterConflict(opts: {
+  company: SaleCompanySlug
+  quoteId: string
+  storageKey: string
+  preferredSaleId?: string | null
+  candidateId?: string | null
+}): Promise<Sale | null> {
+  const { company, quoteId, storageKey, preferredSaleId, candidateId } = opts
+
+  const tryIds: string[] = []
+  const push = (id: string | number | null | undefined) => {
+    if (id === undefined || id === null || id === "") return
+    const value = String(id)
+    if (!tryIds.includes(value)) tryIds.push(value)
+  }
+
+  push(getOpenSaleByStorageKey(company, storageKey)?.saleId)
+  push(preferredSaleId)
+  push(candidateId)
+  for (const id of listRememberedSaleIds().slice(0, 8)) push(id)
+
+  for (const id of tryIds) {
+    try {
+      const sale = await getSale(id)
+      if (isTerminalEmissionStatus(sale.emission_status)) continue
+      // Si vino del storage/preferred de este quote, confiar. Si es de remembered, validar.
+      const fromThisQuote =
+        id === String(getOpenSaleByStorageKey(company, storageKey)?.saleId ?? "") ||
+        id === String(preferredSaleId ?? "") ||
+        id === String(candidateId ?? "")
+      if (fromThisQuote || saleMatchesQuote(sale, company, quoteId)) {
+        return sale
+      }
+    } catch {
+      // seguir con el próximo id
+    }
+  }
+
+  // Último intento: listar ventas recientes de la compañía y matchear quote.
+  try {
+    const listed = await listSales({ company, limit: 20, offset: 0 })
+    for (const item of listed.items || []) {
+      if (isTerminalEmissionStatus(item.emission_status)) continue
+      if (!saleMatchesQuote(item as Sale, company, quoteId)) continue
+      try {
+        return await getSale(item.id)
+      } catch {
+        // seguir
+      }
+    }
+  } catch {
+    // sin listado no bloqueamos: el caller tira el error de 409
+  }
+
+  return null
 }
 
 export async function createSale(data: CreateSaleRequest): Promise<Sale> {

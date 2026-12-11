@@ -7,6 +7,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { EmissionPaymentActions } from "@/components/issuance/emission-payment-actions"
+import {
+  EmissionPassengerSection,
+  firstPassengerErrorIndex,
+  passengerHasErrors,
+} from "@/components/issuance/emission-passenger-section"
 import {
   AlertCircle,
   ArrowRight,
@@ -262,6 +268,13 @@ export function UniversalEmissionFlow({
   })
   const [receivePromotions, setReceivePromotions] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [openPassengerIndex, setOpenPassengerIndex] = useState(0)
+
+  useEffect(() => {
+    const errorIndex = firstPassengerErrorIndex(fieldErrors)
+    if (errorIndex !== null) setOpenPassengerIndex(errorIndex)
+  }, [fieldErrors])
+
   const [submittingPassengers, setSubmittingPassengers] = useState(false)
   const [busyPayment, setBusyPayment] = useState(false)
   const [paymentMethods, setPaymentMethods] = useState<SalePaymentMethod[]>([])
@@ -930,14 +943,10 @@ export function UniversalEmissionFlow({
               </p>
             )}
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button
-                variant="outline"
-                onClick={() => setStep("passengers")}
-                disabled={busyPayment}
-              >
-                Volver a pasajeros
-              </Button>
+            <EmissionPaymentActions
+              onBackToPassengers={() => setStep("passengers")}
+              backDisabled={busyPayment}
+            >
               {hasCheckout && pending ? (
                 <>
                   <Button
@@ -980,6 +989,15 @@ export function UniversalEmissionFlow({
                   {busyPayment ? "Generando link…" : "Ir a pagar"}
                 </Button>
               )}
+              {pending && (
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleRetryConfirm()}
+                  disabled={busyPayment}
+                >
+                  Ya pagué — confirmar
+                </Button>
+              )}
               {hasCheckout && (
                 <Button
                   variant="outline"
@@ -991,16 +1009,7 @@ export function UniversalEmissionFlow({
                   Copiar link
                 </Button>
               )}
-              {pending && (
-                <Button
-                  variant="secondary"
-                  onClick={() => void handleRetryConfirm()}
-                  disabled={busyPayment}
-                >
-                  Ya pagué — confirmar
-                </Button>
-              )}
-            </div>
+            </EmissionPaymentActions>
           </CardContent>
         </Card>
       </div>
@@ -1021,18 +1030,18 @@ export function UniversalEmissionFlow({
       )}
 
       {passengers.map((passenger, index) => (
-        <Card key={index}>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              {passenger.is_holder ? "Titular" : `Pasajero ${index + 1}`}
-              {typeof passenger.quotedAge === "number" && (
-                <span className="text-xs font-normal text-muted-foreground">
-                  Edad cotizada: {passenger.quotedAge}
-                </span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <EmissionPassengerSection
+          key={index}
+          title={passenger.is_holder ? "Titular" : `Pasajero ${index + 1}`}
+          subtitle={
+            typeof passenger.quotedAge === "number"
+              ? `Edad cotizada: ${passenger.quotedAge}`
+              : undefined
+          }
+          open={openPassengerIndex === index}
+          onOpenChange={(open) => setOpenPassengerIndex(open ? index : -1)}
+          hasErrors={passengerHasErrors(fieldErrors, index)}
+        >
             <Field
               label="Nombre"
               error={fieldErrors[`p.${index}.first_name`]}
@@ -1132,8 +1141,7 @@ export function UniversalEmissionFlow({
                 />
               </>
             )}
-          </CardContent>
-        </Card>
+        </EmissionPassengerSection>
       ))}
 
       <Card>
@@ -1186,7 +1194,7 @@ export function UniversalEmissionFlow({
       <Button
         onClick={() => void handleSubmitPassengers()}
         disabled={submittingPassengers}
-        className="w-full gap-2 self-start sm:w-auto"
+        className="h-11 w-full gap-2 self-stretch sm:h-10 sm:w-auto sm:self-start sticky bottom-2 z-10 shadow-md sm:static sm:shadow-none"
       >
         {submittingPassengers ? (
           <Loader2 className="h-4 w-4 animate-spin" />

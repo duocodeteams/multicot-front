@@ -1,10 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import { ArrowLeft } from "lucide-react"
+import { AlertCircle, ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { QuotationData } from "@/components/quotation-form"
-import { EmissionWizard } from "@/components/issuance/emission-wizard"
 import { OmintEmissionFlow } from "@/components/issuance/omint-emission-flow"
 import { InterAssistEmissionFlow } from "@/components/issuance/inter-assist-emission-flow"
 import { NewTravelEmissionFlow } from "@/components/issuance/new-travel-emission-flow"
@@ -73,25 +73,26 @@ export function PlanEmissionView({
   const [saleAmount, setSaleAmount] = useState<number | null>(null)
   const [saleCurrency, setSaleCurrency] = useState<string | undefined>(undefined)
 
-  const subtitle = omint
-    ? `${plan.empresaCotizacion} · Completá los datos para emitir`
-    : interAssist
-      ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
-      : newTravel
-        ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
-        : terrawind
-          ? `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
-          : goAssistance
-            ? `${plan.empresaCotizacion} · Pasajeros, condición fiscal y checkout`
-            : universal
-              ? `${plan.empresaCotizacion} · Pasajeros, pago simulado y voucher`
-              : "Completá el formulario para emitir la asistencia seleccionada"
+  const subtitle = !hasApiEmission
+    ? "Esta compañía todavía no tiene emisión disponible en el panel"
+    : omint
+      ? `${plan.empresaCotizacion} · Completá los datos para emitir`
+      : goAssistance
+        ? `${plan.empresaCotizacion} · Pasajeros, condición fiscal y checkout`
+        : `${plan.empresaCotizacion} · Pasajeros, checkout y voucher`
 
   return (
     <div className="w-full max-w-6xl mx-auto flex flex-col gap-4">
-      <div className="flex items-center gap-3">
-        <Button variant="outline" size="icon" onClick={onBack} aria-label="Volver">
+      <div className="flex items-center gap-2 sm:gap-3">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onBack}
+          className="h-10 shrink-0 gap-1.5 px-2.5 sm:px-3"
+          aria-label="Volver a resultados"
+        >
           <ArrowLeft className="h-4 w-4" />
+          <span className="hidden sm:inline text-xs">Resultados</span>
         </Button>
         <div className="min-w-0">
           <h2 className="text-lg font-semibold text-foreground leading-tight truncate">
@@ -189,18 +190,44 @@ export function PlanEmissionView({
               onBack={onBack}
             />
           ) : (
-            <EmissionWizard plan={plan} quotationData={quotationData} quotationId={quoteId} />
+            <Card className="border-destructive/30">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <AlertCircle className="h-4 w-4 text-destructive" />
+                  Emisión no disponible
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                <p className="text-sm text-muted-foreground">
+                  No hay flujo de emisión conectado para{" "}
+                  <span className="font-medium text-foreground">{plan.empresaCotizacion}</span>.
+                  Elegí otra compañía o contactá a soporte.
+                </p>
+                <Button variant="outline" className="w-fit" onClick={onBack}>
+                  Volver a resultados
+                </Button>
+              </CardContent>
+            </Card>
           )}
 
-          <div className="flex justify-center pb-2 lg:justify-start">
+          <div className="flex flex-col gap-2 justify-center pb-2 sm:flex-row sm:justify-start">
             <Button
-              variant="ghost"
-              onClick={onBackToForm || onBack}
-              className="text-muted-foreground hover:text-foreground gap-2"
+              variant="outline"
+              onClick={onBack}
+              className="h-11 w-full gap-2 sm:h-10 sm:w-auto"
             >
               <ArrowLeft className="h-4 w-4" />
-              Volver al inicio
+              Volver a resultados
             </Button>
+            {onBackToForm && (
+              <Button
+                variant="ghost"
+                onClick={onBackToForm}
+                className="h-11 w-full text-muted-foreground hover:text-foreground gap-2 sm:h-10 sm:w-auto"
+              >
+                Abandonar e ir al inicio
+              </Button>
+            )}
           </div>
         </div>
 

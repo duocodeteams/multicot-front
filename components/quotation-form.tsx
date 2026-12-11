@@ -400,9 +400,9 @@ export function QuotationForm({ onSubmit, isLoading }: QuotationFormProps) {
                 size="sm"
                 onClick={addPassenger}
                 disabled={passengers.length >= 10}
-                className="h-7 px-2.5 text-xs ml-auto sm:ml-0"
+                className="h-10 px-3 text-xs ml-auto sm:ml-0"
               >
-                <Plus className="mr-1 h-3 w-3" />
+                <Plus className="mr-1 h-3.5 w-3.5" />
                 Agregar
               </Button>
             </div>
@@ -439,10 +439,10 @@ export function QuotationForm({ onSubmit, isLoading }: QuotationFormProps) {
                         variant="ghost"
                         size="icon"
                         onClick={() => removePassenger(index)}
-                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        className="h-10 w-10 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         aria-label={`Eliminar pasajero ${index + 1}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </Button>
                     )}
                   </div>
