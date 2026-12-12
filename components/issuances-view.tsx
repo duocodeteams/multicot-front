@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Eye,
   FileCheck2,
+  FileDown,
   FileText,
   Loader2,
   MoreHorizontal,
@@ -76,6 +77,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { formatCalendarDateNumeric } from "@/lib/date-utils"
+import { downloadSalesExcel } from "@/lib/export-sales-excel"
 import { getApiErrorStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth-context"
@@ -298,6 +300,7 @@ export function IssuancesView({ onContinueSale }: IssuancesViewProps) {
   const [createdFrom, setCreatedFrom] = useState("")
   const [createdTo, setCreatedTo] = useState("")
   const [openingPdfId, setOpeningPdfId] = useState<number | null>(null)
+  const [exporting, setExporting] = useState(false)
   const [saleToDelete, setSaleToDelete] = useState<SaleResponse | null>(null)
   const [voucherDialog, setVoucherDialog] = useState<{
     saleId: number
@@ -501,6 +504,58 @@ export function IssuancesView({ onContinueSale }: IssuancesViewProps) {
     void load(0)
   }
 
+  const handleExportExcel = async () => {
+    if (exporting || forbidden) return
+    setExporting(true)
+    try {
+      const EXPORT_PAGE = 100
+      const all: SaleResponse[] = []
+      let pageOffset = 0
+      let expectedTotal = Number.POSITIVE_INFINITY
+
+      while (pageOffset < expectedTotal) {
+        const params: ListSalesParams = {
+          ...buildParams(pageOffset),
+          limit: EXPORT_PAGE,
+          offset: pageOffset,
+        }
+        const data =
+          tab === "pending" ? await listPendingSales(params) : await listSales(params)
+        const batch = data.items ?? []
+        expectedTotal = data.total ?? all.length + batch.length
+        all.push(...batch)
+        if (batch.length === 0) break
+        pageOffset += batch.length
+        if (batch.length < EXPORT_PAGE) break
+      }
+
+      if (all.length === 0) {
+        toast.info("Nada para exportar", {
+          description: "No hay ventas con los filtros actuales.",
+        })
+        return
+      }
+
+      downloadSalesExcel({
+        sales: all,
+        agencyNameById: (id) => {
+          if (id == null) return ""
+          const found = agencies.find((a) => a.id === id)
+          return found?.name ?? `Agencia #${id}`
+        },
+      })
+      toast.success("Excel descargado", {
+        description: `${all.length} venta${all.length === 1 ? "" : "s"} exportada${all.length === 1 ? "" : "s"}.`,
+      })
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "No se pudo generar el Excel"
+      toast.error("Error al exportar", { description: message })
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const pageFrom = total === 0 ? 0 : offset + 1
   const pageTo = Math.min(offset + PAGE_SIZE, total)
   const canPrev = offset > 0
@@ -701,6 +756,21 @@ export function IssuancesView({ onContinueSale }: IssuancesViewProps) {
                   onClick={handleApplyFilters}
                 >
                   Filtrar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 shrink-0 w-full lg:w-auto gap-1.5"
+                  onClick={() => void handleExportExcel()}
+                  disabled={exporting || loading || forbidden}
+                >
+                  {exporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5" />
+                  )}
+                  {exporting ? "Exportando…" : "Exportar Excel"}
                 </Button>
               </div>
             </CardHeader>
