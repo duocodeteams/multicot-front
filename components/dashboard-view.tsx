@@ -7,6 +7,8 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { DashboardHeader } from "@/components/dashboard-header"
 import { PromotionsBanner } from "@/components/promotions-banner"
 import { PromotionsModal } from "@/components/promotions-modal"
+import { WhatsAppSalesAdminBanner } from "@/components/whatsapp-sales-admin-banner"
+import { useWhatsAppPendingSales } from "@/hooks/use-whatsapp-pending-sales"
 import { PromotionsView } from "@/components/promotions-view"
 import { QuotationForm, type QuotationData } from "@/components/quotation-form"
 import { QuotationResults, QuotationResultsSkeleton } from "@/components/quotation-results"
@@ -63,11 +65,21 @@ import {
   resolveUniversalQuoteId,
 } from "@/lib/issuance/universal-session"
 import {
+  clearCardinalSaleContext,
+  isCardinalCompany,
+  resolveCardinalQuoteId,
+} from "@/lib/issuance/cardinal-session"
+import {
+  isCardinalWhatsAppEmissionEnabled,
+  isUniversalWhatsAppEmissionEnabled,
+} from "@/lib/issuance/whatsapp-emission"
+import {
   clearGoAssistanceSaleContext,
   getGoAssistanceSaleContext,
   isGoAssistanceCompany,
   resolveGoAssistanceQuoteId,
 } from "@/lib/issuance/go-assistance-session"
+import { WhatsAppEmissionFlow } from "@/components/issuance/whatsapp-emission-flow"
 import {
   clearCurrentUserOpenSales,
   getOpenSaleBySaleId,
@@ -107,6 +119,9 @@ function quoteIdForPlan(plan: SelectedPlan, company: ResumeCompany): string {
   if (company === "universal" || isUniversalCompany(plan.empresaCotizacion)) {
     return resolveUniversalQuoteId(plan)
   }
+  if (company === "cardinal" || isCardinalCompany(plan.empresaCotizacion)) {
+    return resolveCardinalQuoteId(plan)
+  }
   if (company === "go_assistance" || isGoAssistanceCompany(plan.empresaCotizacion)) {
     return resolveGoAssistanceQuoteId(plan)
   }
@@ -123,6 +138,7 @@ export function DashboardView() {
   const [resumeSaleId, setResumeSaleId] = useState<string | null>(null)
   const [paymentReturn, setPaymentReturn] = useState<SalePaymentReturnStatus | null>(null)
   const [resumeCompany, setResumeCompany] = useState<ResumeCompany>(null)
+  const whatsappPending = useWhatsAppPendingSales()
 
   /**
    * Volver al inicio = abandonar emisión en curso.
@@ -135,6 +151,7 @@ export function DashboardView() {
     clearNewTravelSaleContext()
     clearTerrawindSaleContext()
     clearUniversalSaleContext()
+    clearCardinalSaleContext()
     clearGoAssistanceSaleContext()
     setResumeSaleId(null)
     setPaymentReturn(null)
@@ -154,6 +171,7 @@ export function DashboardView() {
     clearNewTravelSaleContext()
     clearTerrawindSaleContext()
     clearUniversalSaleContext()
+    clearCardinalSaleContext()
     clearGoAssistanceSaleContext()
   }, [])
 
@@ -314,9 +332,11 @@ export function DashboardView() {
             ? "terrawind"
             : isUniversalCompany(plan.empresaCotizacion)
               ? "universal"
-              : isGoAssistanceCompany(plan.empresaCotizacion)
-                ? "go_assistance"
-                : null
+              : isCardinalCompany(plan.empresaCotizacion)
+                ? "cardinal"
+                : isGoAssistanceCompany(plan.empresaCotizacion)
+                  ? "go_assistance"
+                  : null
 
     if (company === "inter_assist") {
       console.log("[Inter Assist] plan seleccionado", {
@@ -407,9 +427,25 @@ export function DashboardView() {
         currentView={view}
       />
       <SidebarInset>
-        <DashboardHeader currentView={view} />
+        <DashboardHeader
+          currentView={view}
+          onNavigateToIssuances={handleNavigateToIssuances}
+          whatsappPendingEnabled={whatsappPending.enabled}
+          whatsappPendingCount={whatsappPending.count}
+          whatsappPendingItems={whatsappPending.items}
+        />
         <PromotionsModal onNavigateToPromotions={handleNavigateToPromotions} />
         <div className="flex-1 overflow-x-hidden overflow-y-auto p-3 sm:p-4 md:p-6 w-full min-w-0 max-w-full">
+          {view !== "loading" && (
+            <WhatsAppSalesAdminBanner
+              enabled={whatsappPending.enabled}
+              count={whatsappPending.count}
+              items={whatsappPending.items}
+              loading={whatsappPending.loading}
+              onRefresh={() => void whatsappPending.refresh()}
+              onNavigateToIssuances={handleNavigateToIssuances}
+            />
+          )}
           {view === "form" && (
             <>
               <PromotionsBanner onNavigateToPromotions={handleNavigateToPromotions} />
@@ -453,9 +489,11 @@ export function DashboardView() {
                           ? "terrawind"
                           : isUniversalCompany(selectedPlan!.empresaCotizacion)
                             ? "universal"
-                            : isGoAssistanceCompany(selectedPlan!.empresaCotizacion)
-                              ? "go_assistance"
-                              : null)
+                            : isCardinalCompany(selectedPlan!.empresaCotizacion)
+                              ? "cardinal"
+                              : isGoAssistanceCompany(selectedPlan!.empresaCotizacion)
+                                ? "go_assistance"
+                                : null)
               )}
               initialSaleId={resumeSaleId}
               paymentReturn={paymentReturn}
@@ -499,13 +537,44 @@ export function DashboardView() {
                 </h2>
                 <p className="text-xs text-muted-foreground">Venta {resumeSaleId}</p>
               </div>
-              <UniversalEmissionFlow
-                initialSaleId={resumeSaleId}
-                paymentReturn={paymentReturn}
-                onBack={handleBack}
-              />
+              {isUniversalWhatsAppEmissionEnabled() ? (
+                <WhatsAppEmissionFlow
+                  company="universal"
+                  companyLabel={selectedPlan?.empresaCotizacion || "Universal Assistance"}
+                  plan={selectedPlan}
+                  quotationData={quotationData}
+                  initialSaleId={resumeSaleId}
+                  onBack={handleBack}
+                />
+              ) : (
+                <UniversalEmissionFlow
+                  initialSaleId={resumeSaleId}
+                  paymentReturn={paymentReturn}
+                  onBack={handleBack}
+                />
+              )}
             </div>
           )}
+          {showResumeOnlyEmission &&
+            resumeCompany === "cardinal" &&
+            isCardinalWhatsAppEmissionEnabled() && (
+              <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground">
+                    Retomar emisión Cardinal
+                  </h2>
+                  <p className="text-xs text-muted-foreground">Venta {resumeSaleId}</p>
+                </div>
+                <WhatsAppEmissionFlow
+                  company="cardinal"
+                  companyLabel={selectedPlan?.empresaCotizacion || "Cardinal Assistance"}
+                  plan={selectedPlan}
+                  quotationData={quotationData}
+                  initialSaleId={resumeSaleId}
+                  onBack={handleBack}
+                />
+              </div>
+            )}
           {showResumeOnlyEmission && resumeCompany === "terrawind" && (
             <div className="w-full max-w-3xl mx-auto flex flex-col gap-4">
               <div>

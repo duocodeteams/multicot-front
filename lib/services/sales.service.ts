@@ -30,6 +30,7 @@ import type {
 } from "../issuance/new-travel-types"
 import type { CreateTerrawindSaleRequest } from "../issuance/terrawind-types"
 import type { CreateGoAssistanceSaleRequest } from "../issuance/go-assistance-types"
+import type { CreateCardinalSaleRequest } from "../issuance/cardinal-types"
 import type {
   ConfirmSalePaymentResponse,
   CreateSalePaymentRequest,
@@ -60,6 +61,7 @@ export type CreateSaleRequest =
   | CreateOmintSaleRequest
   | CreateInterAssistSaleRequest
   | CreateUniversalSaleRequest
+  | CreateCardinalSaleRequest
   | CreateNewTravelSaleRequest
   | CreateTerrawindSaleRequest
   | CreateGoAssistanceSaleRequest
@@ -329,6 +331,12 @@ export async function createTerrawindSale(
 
 export async function createGoAssistanceSale(
   data: CreateGoAssistanceSaleRequest
+): Promise<Sale> {
+  return createSale(data)
+}
+
+export async function createCardinalSale(
+  data: CreateCardinalSaleRequest
 ): Promise<Sale> {
   return createSale(data)
 }

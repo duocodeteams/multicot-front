@@ -36,6 +36,10 @@ export type SalePaymentMethod = {
   cards?: SalePaymentCard[]
   /** Tope de cuotas Payway (1..max). Mercado Pago lo trae null. */
   max_installments?: number | null
+  /** GoAssistance: categoría (Tarjeta de Crédito / Débito / Pago Offline). */
+  group?: string | null
+  /** GoAssistance: pasarela (ej. Mercado Pago). */
+  provider?: string | null
 }
 
 export type SaleEmergencyContact = {
@@ -243,6 +247,7 @@ export type SaleCompanySlug =
   | "omint"
   | "inter_assist"
   | "universal"
+  | "cardinal"
   | "new_travel"
   | "terrawind"
   | "go_assistance"
@@ -252,6 +257,7 @@ export type SaleListCompanySlug =
   | "omint"
   | "inter_assist"
   | "universal"
+  | "cardinal"
   | "terrawind"
   | "new_travel"
   | "go_assistance"

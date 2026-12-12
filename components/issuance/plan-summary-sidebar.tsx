@@ -5,8 +5,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Shield,
-  FileText,
-  ScrollText,
   ExternalLink,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,7 +14,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import { toast } from "sonner"
 import type { QuotationData } from "@/components/quotation-form"
 import type { SelectedPlan } from "@/lib/issuance/types"
 import { formatCalendarDateShort, inclusiveTripDays } from "@/lib/date-utils"
@@ -71,18 +68,6 @@ export function PlanSummarySidebar({
         ? `ARS ${formatNumber(plan.priceArs)}`
         : `USD ${formatNumber(plan.price)}`
 
-  const handleDownloadPdf = (url?: string, fileName?: string) => {
-    if (!url) {
-      toast.info("El documento no está disponible aún para esta compañía")
-      return
-    }
-    const a = document.createElement("a")
-    a.href = url
-    a.download = fileName || "documento.pdf"
-    a.target = "_blank"
-    a.click()
-  }
-
   const tripBlock = (
     <div className="flex flex-col gap-2 text-sm">
       <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
@@ -119,47 +104,20 @@ export function PlanSummarySidebar({
     </div>
   )
 
-  const docsBlock = (
+  const docsBlock = portalUrl ? (
     <div className="flex flex-col gap-1.5 pt-1 border-t border-border">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="w-full justify-start gap-2 h-10 px-2 text-xs"
-        onClick={() =>
-          handleDownloadPdf(plan.pdfDetallePlan, `Detalle_${plan.name.replace(/\s+/g, "_")}.pdf`)
-        }
-      >
-        <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
-        Detalle del plan
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="w-full justify-start gap-2 h-10 px-2 text-xs"
-        onClick={() =>
-          handleDownloadPdf(
-            plan.pdfCondicionesGenerales,
-            `Condiciones_${plan.empresaCotizacion}.pdf`
-          )
-        }
-      >
-        <ScrollText className="h-3.5 w-3.5 text-primary shrink-0" />
-        Condiciones generales
-      </Button>
-      {portalUrl && (
-        <a href={portalUrl} target="_blank" rel="noopener noreferrer" className="block">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 h-10 px-2 text-xs text-muted-foreground"
-          >
-            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            Portal de la compañía
-          </Button>
-        </a>
-      )}
+      <a href={portalUrl} target="_blank" rel="noopener noreferrer" className="block">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start gap-2 h-10 px-2 text-xs text-muted-foreground"
+        >
+          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+          Portal de la compañía
+        </Button>
+      </a>
     </div>
-  )
+  ) : null
 
   if (variant === "compact") {
     return (

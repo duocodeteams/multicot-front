@@ -224,10 +224,12 @@ export default function PagoPage() {
       <div className="pointer-events-none absolute -right-16 bottom-10 h-80 w-80 rounded-full bg-[#e84620]/20 blur-3xl" />
 
       <div className="relative mx-auto flex min-h-screen w-full max-w-lg flex-col items-center justify-center px-4 py-10 sm:px-6">
-        <div className="mb-6 flex items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-2.5 backdrop-blur-md">
-          <img src="/portal/biantsinfondo.png" alt="Biant Travel" className="h-9 w-auto object-contain" />
-          <span className="h-7 w-px bg-white/25" />
-          <img src="/portal/biantlogosf.png" alt="Biant" className="h-9 w-auto object-contain" />
+        <div className="mb-6 flex items-center rounded-2xl border border-white/15 bg-white/10 px-4 py-2.5 backdrop-blur-md">
+          <img
+            src="/portal/biantsinfondo.png"
+            alt="Biant Travel"
+            className="h-14 w-auto"
+          />
         </div>
 
         <section className="pago-card w-full rounded-[28px] border border-white/70 bg-white px-6 py-8 shadow-[0_30px_80px_-36px_rgba(8,12,40,0.75)] sm:px-9 sm:py-10">

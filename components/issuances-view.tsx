@@ -115,6 +115,7 @@ const COMPANY_OPTIONS = [
   { value: "omint", label: "Omint" },
   { value: "inter_assist", label: "Inter Assist" },
   { value: "universal", label: "Universal" },
+  { value: "cardinal", label: "Cardinal" },
   { value: "new_travel", label: "New Travel" },
   { value: "terrawind", label: "Terrawind" },
   { value: "go_assistance", label: "GoAssistance" },

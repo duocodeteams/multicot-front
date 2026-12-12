@@ -572,11 +572,10 @@ export function PlanComparisonView({
 <body>
   <div style="padding:0;">
 
-    <!-- HEADER: logos -->
+    <!-- HEADER: logo -->
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-      <img src="${origin}/portal/biantsinfondo.png" alt="Biant" style="height:46px;width:auto;object-fit:contain;" />
+      <img src="${origin}/portal/biantsinfondo.png" alt="Biant Travel" style="height:52px;width:auto;" />
       <div style="text-align:right;">
-        <img src="${origin}/biantlogosf.png" alt="Biant" style="height:30px;width:auto;object-fit:contain;opacity:0.6;display:block;margin-left:auto;" />
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">Cotizador de Asistencia al Viajero</div>
       </div>
     </div>

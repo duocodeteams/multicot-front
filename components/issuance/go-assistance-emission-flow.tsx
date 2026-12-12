@@ -31,7 +31,9 @@ import { Badge } from "@/components/ui/badge"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
@@ -201,6 +203,60 @@ function financingLabel(dues?: number | null, id?: string) {
   return `${n} cuota${n === 1 ? "" : "s"}`
 }
 
+const PAYMENT_GROUP_ORDER = [
+  "Tarjeta de Crédito",
+  "Tarjeta de Débito",
+  "Pago Offline",
+] as const
+
+const PAYMENT_GROUP_LABELS: Record<string, string> = {
+  "Tarjeta de Crédito": "Tarjeta de crédito",
+  "Tarjeta de Débito": "Tarjeta de débito",
+  "Pago Offline": "Efectivo / offline",
+}
+
+function paymentGroupKey(method: SalePaymentMethod): string {
+  return (method.group || "").trim() || "Otros"
+}
+
+function paymentGroupLabel(group: string): string {
+  return PAYMENT_GROUP_LABELS[group] || group
+}
+
+function paymentMethodLabel(method: SalePaymentMethod): string {
+  const name = (method.name || method.code || "Medio de pago").trim()
+  const provider = (method.provider || "").trim()
+  const withProvider = provider && !name.toLowerCase().includes(provider.toLowerCase())
+    ? `${name} · ${provider}`
+    : name
+  return method.requires_financing ? `${withProvider} (con cuotas)` : withProvider
+}
+
+function groupPaymentMethods(
+  methods: SalePaymentMethod[]
+): { group: string; label: string; methods: SalePaymentMethod[] }[] {
+  const buckets = new Map<string, SalePaymentMethod[]>()
+  for (const method of methods) {
+    const key = paymentGroupKey(method)
+    const list = buckets.get(key)
+    if (list) list.push(method)
+    else buckets.set(key, [method])
+  }
+
+  const orderedKeys = [
+    ...PAYMENT_GROUP_ORDER.filter((key) => buckets.has(key)),
+    ...[...buckets.keys()]
+      .filter((key) => !(PAYMENT_GROUP_ORDER as readonly string[]).includes(key))
+      .sort((a, b) => a.localeCompare(b, "es")),
+  ]
+
+  return orderedKeys.map((group) => ({
+    group,
+    label: paymentGroupLabel(group),
+    methods: buckets.get(group) || [],
+  }))
+}
+
 export function GoAssistanceEmissionFlow({
   quoteId,
   plan,
@@ -265,6 +321,10 @@ export function GoAssistanceEmissionFlow({
   const selectedMethod = useMemo(
     () => paymentMethods.find((m) => m.id === selectedMethodId) || null,
     [paymentMethods, selectedMethodId]
+  )
+  const groupedPaymentMethods = useMemo(
+    () => groupPaymentMethods(paymentMethods),
+    [paymentMethods]
   )
 
   const requiresCuit = GO_ASSISTANCE_CUIT_FISCAL_IDS.has(situacionFiscalId)
@@ -976,7 +1036,7 @@ export function GoAssistanceEmissionFlow({
             )}
 
             <div className="flex flex-col gap-2">
-              <Label>Método</Label>
+              <Label>Método de pago</Label>
               <Select
                 value={selectedMethodId}
                 onValueChange={(v) => {
@@ -988,14 +1048,26 @@ export function GoAssistanceEmissionFlow({
                   <SelectValue placeholder="Seleccioná un medio de pago" />
                 </SelectTrigger>
                 <SelectContent>
-                  {paymentMethods.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.name || m.code}
-                      {m.requires_financing ? " (con cuotas)" : ""}
-                    </SelectItem>
+                  {groupedPaymentMethods.map((section) => (
+                    <SelectGroup key={section.group}>
+                      <SelectLabel>{section.label}</SelectLabel>
+                      {section.methods.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {paymentMethodLabel(m)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
                   ))}
                 </SelectContent>
               </Select>
+              {selectedMethod?.group && (
+                <p className="text-xs text-muted-foreground">
+                  {paymentGroupLabel(paymentGroupKey(selectedMethod))}
+                  {selectedMethod.provider
+                    ? ` · procesa ${selectedMethod.provider}`
+                    : ""}
+                </p>
+              )}
               {paymentMethods.length === 0 && (
                 <p className="text-xs text-muted-foreground">
                   No hay medios de pago web disponibles para esta venta.

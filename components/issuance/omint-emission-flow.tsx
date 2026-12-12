@@ -809,7 +809,6 @@ export function OmintEmissionFlow({
                   {paymentMethods.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
                       {m.name || m.code}
-                      {m.requires_financing ? " (con financiación)" : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -824,11 +823,13 @@ export function OmintEmissionFlow({
                     <SelectValue placeholder="Seleccioná cuotas" />
                   </SelectTrigger>
                   <SelectContent>
-                    {(selectedMethod.financing || []).map((f) => (
-                      <SelectItem key={f.id} value={f.id}>
-                        {f.dues} cuota{f.dues === 1 ? "" : "s"}
-                      </SelectItem>
-                    ))}
+                    {[...(selectedMethod.financing || [])]
+                      .sort((a, b) => Number(a.dues ?? 0) - Number(b.dues ?? 0))
+                      .map((f) => (
+                        <SelectItem key={f.id} value={f.id}>
+                          {f.dues} cuota{f.dues === 1 ? "" : "s"}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>

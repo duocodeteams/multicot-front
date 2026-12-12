@@ -16,19 +16,8 @@ import {
 import { Separator } from "@/components/ui/separator"
 import { useAuth } from "@/lib/auth-context"
 import { toast } from "sonner"
-
-type ViewState =
-  | "form"
-  | "loading"
-  | "results"
-  | "promotions"
-  | "settings"
-  | "admin-users-agencies"
-  | "admin-create-agency"
-  | "admin-create-user"
-  | "admin-management"
-  | "admin-plans"
-  | "admin-promotions"
+import { WhatsAppSalesAdminBell } from "@/components/whatsapp-sales-admin-bell"
+import type { SaleResponse } from "@/lib/issuance/sales-types"
 
 const VIEW_TITLES: Record<string, { label: string; section?: string }> = {
   form: { label: "Nueva Cotización", section: "Cotizador" },
@@ -49,9 +38,19 @@ const VIEW_TITLES: Record<string, { label: string; section?: string }> = {
 
 type DashboardHeaderProps = {
   currentView?: string
+  onNavigateToIssuances?: () => void
+  whatsappPendingEnabled?: boolean
+  whatsappPendingCount?: number
+  whatsappPendingItems?: SaleResponse[]
 }
 
-export function DashboardHeader({ currentView = "form" }: DashboardHeaderProps) {
+export function DashboardHeader({
+  currentView = "form",
+  onNavigateToIssuances,
+  whatsappPendingEnabled = false,
+  whatsappPendingCount = 0,
+  whatsappPendingItems = [],
+}: DashboardHeaderProps) {
   const { user, logout } = useAuth()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
@@ -104,18 +103,12 @@ export function DashboardHeader({ currentView = "form" }: DashboardHeaderProps) 
           <div className="hidden md:block w-12 shrink-0" />
         </div>
 
-        {/* LOGOS (solo desktop) */}
-        <div className="hidden md:flex items-center gap-3 rounded-xl bg-white px-3 py-2 shadow-sm ring-1 ring-gray-100 shrink-0">
-          <img
-            src="/portal/biantlogosf.png"
-            alt="Biant"
-            className="h-10 w-auto max-w-[160px] object-contain"
-          />
-          <div className="w-px h-8 bg-gray-200 shrink-0" />
+        {/* LOGO (solo desktop) */}
+        <div className="hidden md:flex items-center rounded-xl bg-white px-3 py-1.5 shadow-sm ring-1 ring-gray-100 shrink-0">
           <img
             src="/portal/biantsinfondo.png"
             alt="Biant Travel"
-            className="h-10 w-auto max-w-[140px] object-contain"
+            className="h-14 w-auto"
           />
         </div>
 
@@ -136,7 +129,13 @@ export function DashboardHeader({ currentView = "form" }: DashboardHeaderProps) 
       </div>
 
       {/* DERECHA */}
-      <div className="flex items-center shrink-0">
+      <div className="flex items-center shrink-0 gap-1">
+        <WhatsAppSalesAdminBell
+          enabled={whatsappPendingEnabled}
+          count={whatsappPendingCount}
+          items={whatsappPendingItems}
+          onNavigateToIssuances={onNavigateToIssuances}
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

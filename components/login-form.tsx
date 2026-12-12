@@ -166,10 +166,12 @@ export function LoginForm({ onSuccess }: { onSuccess: () => void }) {
 
             {/* Logo */}
             <div className="mb-10">
-              <div className="inline-flex items-center gap-4 bg-white border border-white/20 rounded-2xl px-6 py-4 backdrop-blur-sm">
-                <img src="/portal/biantsinfondo.png" alt="Biant Travel" className="h-16 w-auto object-contain" />
-                <div className="w-px h-10 bg-white/25" />
-                <img src="/portal/biantlogosf.png" alt="Biant" className="h-16 w-auto object-contain" />
+              <div className="inline-flex items-center bg-white border border-white/20 rounded-2xl px-5 py-3 backdrop-blur-sm">
+                <img
+                  src="/portal/biantsinfondo.png"
+                  alt="Biant Travel"
+                  className="h-[4.5rem] w-auto"
+                />
               </div>
             </div>
 
@@ -240,10 +242,12 @@ export function LoginForm({ onSuccess }: { onSuccess: () => void }) {
 
           {/* Mobile logo */}
           <div className="lg:hidden flex flex-col items-center mb-8 gap-3">
-            <div className="flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-5 py-3 shadow-sm">
-              <img src="/portal/biantsinfondo.png" alt="Biant" className="h-10 w-auto object-contain" />
-              <div className="w-px h-8 bg-gray-200" />
-              <img src="/portal/biantlogosf.png" alt="Biant logo" className="h-10 w-auto object-contain" />
+            <div className="flex items-center bg-white border border-gray-200 rounded-2xl px-4 py-2.5 shadow-sm">
+              <img
+                src="/portal/biantsinfondo.png"
+                alt="Biant Travel"
+                className="h-14 w-auto"
+              />
             </div>
           </div>
 

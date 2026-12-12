@@ -53,6 +53,24 @@ export const AGENCY_CREDENTIAL_FIELDS_BY_SLUG: Record<string, AgencyCredentialFi
       help: "Código de vendedor Siebel de este productor. Se guarda por agencia; lo usan todos sus vendedores al cotizar y emitir. Usuario y convenio siguen en el servidor.",
     },
   ],
+  // Inter Assist: acceso por usuario/clave por agencia.
+  inter_assist: [
+    {
+      key: "usuario",
+      label: "Usuario",
+      type: "text",
+      required: true,
+      placeholder: "usuario.interassist",
+      help: "Usuario de acceso que pide el sistema de Inter Assist para esta agencia.",
+    },
+    {
+      key: "clave",
+      label: "Clave",
+      type: "password",
+      required: true,
+      help: "Clave de acceso asociada al usuario. Si la editás y guardás, reemplaza la anterior.",
+    },
+  ],
 }
 
 function humanizeKey(key: string): string {

@@ -81,6 +81,7 @@ type SaleDetailViewProps = {
 function companyLabel(company: string | null | undefined): string {
   const raw = String(company || "").toLowerCase()
   if (raw.includes("universal")) return "Universal"
+  if (raw.includes("cardinal")) return "Cardinal Assistance"
   if (raw.includes("inter")) return "Inter Assist"
   if (raw.includes("new_travel") || raw.includes("newtravel")) return "New Travel"
   if (raw.includes("terrawind") || raw.includes("terra")) return "Terrawind"
@@ -96,6 +97,7 @@ function resolveCompany(sale: Sale): SaleCompanySlug | null {
   if (fromStore) return fromStore
   const raw = String(sale.company || "").toLowerCase()
   if (raw.includes("universal")) return "universal"
+  if (raw.includes("cardinal")) return "cardinal"
   if (raw.includes("inter")) return "inter_assist"
   if (raw.includes("new_travel") || raw.includes("newtravel")) return "new_travel"
   if (raw.includes("terrawind") || raw.includes("terra")) return "terrawind"
@@ -413,15 +415,6 @@ export function SaleDetailView({ saleId, onBack, onContinue }: SaleDetailViewPro
               <DetailRow label="Compañía" value={companyLabel(sale.company)} />
               <DetailRow label="Plan" value={sale.plan_name || null} />
               <DetailRow label="Importe" value={formatAmount(sale.amount, sale.currency)} />
-              <DetailRow
-                label="Neto"
-                value={formatAmount(sale.net_amount, sale.currency)}
-              />
-              <DetailRow
-                label="Base"
-                value={formatAmount(sale.base_amount, sale.currency)}
-              />
-              <DetailRow label="Markup" value={sale.markup != null ? String(sale.markup) : null} />
               <DetailRow label="Salida" value={formatTripDate(sale.departure_date)} />
               <DetailRow label="Regreso" value={formatTripDate(sale.return_date)} />
               <DetailRow

@@ -32,7 +32,9 @@ export function useSaleLocationCatalog(
   const residenceCompany: SaleCompanySlug =
     company === "terrawind"
       ? "new_travel"
-      : company === "universal" || company === "go_assistance"
+      : company === "universal" ||
+          company === "cardinal" ||
+          company === "go_assistance"
         ? "inter_assist"
         : company
 
@@ -96,6 +98,7 @@ export function useSaleLocationCatalog(
     company === "omint" ||
     company === "terrawind" ||
     company === "universal" ||
+    company === "cardinal" ||
     company === "go_assistance" ||
     countryId === "AR" ||
     provinces.length > 0
